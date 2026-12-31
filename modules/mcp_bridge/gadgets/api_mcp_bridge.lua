@@ -16,6 +16,7 @@ local KeptState = require("modules/mcp_bridge/kept_state")
 local Missiles = require("modules/mcp_bridge/missiles")
 local OrderMessage = require("modules/mcp_bridge/order_message")
 local Teams = require("modules/mcp_bridge/teams")
+local Turrets = require("modules/mcp_bridge/turrets")
 local isStateCommand = require("common/stateCommandIDs")
 
 if gadgetHandler:IsSyncedCode() then
@@ -57,6 +58,11 @@ if gadgetHandler:IsSyncedCode() then
 					end
 				elseif Spring.GetUnitTeam(unitID) == order.teamID and (wait == nil or isWaiting(unitID) ~= wait) then
 					unitIDs[#unitIDs + 1] = unitID
+				end
+			end
+			if table.contains(order.options, "shift") then
+				for _, unitID in ipairs(unitIDs) do
+					Turrets.MakeRoom(unitID)
 				end
 			end
 			if unitIDs[1] then
@@ -107,6 +113,8 @@ if gadgetHandler:IsSyncedCode() then
 	return
 end
 
+local CommanderWatch = require("modules/mcp_bridge/commander_watch")
+local EnemyGroups = require("modules/mcp_bridge/enemy_groups")
 local EnemyMemory = require("modules/mcp_bridge/enemy_memory")
 local FactoryExits = require("modules/mcp_bridge/factory_exits")
 local FirstProduction = require("modules/mcp_bridge/first_production")
@@ -169,6 +177,9 @@ local EVENT_CALLINS = {
 ---@field access table what CallAsTeam grants
 ---@field updates McpUpdates
 ---@field factoryExits McpFactoryExits
+---@field enemyGroups McpEnemyGroups
+---@field commanderWatch McpCommanderWatch
+---@field turretOrders table<UnitID, integer> frame at which each construction turret was last told to look for work
 ---@field groups McpGroups
 ---@field scripts McpScripts
 ---@field awaitsStart boolean
@@ -209,12 +220,14 @@ end
 
 ---@param teamID TeamID
 ---@param groups McpGroups
+---@param enemyGroups McpEnemyGroups
 ---@return table
-local function getSummary(teamID, groups)
+local function getSummary(teamID, groups, enemyGroups)
 	local summary = Queries.get_summary(teamID, {}) --[[@as table]]
 	summary.idle_builders = table.filterArray(summary.idle_builders, function(unitID)
 		return not groups:isStandingBy(unitID)
 	end)
+	summary.enemy_groups = enemyGroups:describe()
 	return summary
 end
 
@@ -265,6 +278,7 @@ local function newView(seat)
 		kept = nil
 	end
 	local groups = earlier.groups or Groups.new(teamID)
+	local enemyGroups = EnemyGroups.new(teamID)
 	local function record(event)
 		local frame = Spring.GetGameFrame() -- it returns a second value, which `record` must not get
 		updates:record(event, frame)
@@ -281,7 +295,7 @@ local function newView(seat)
 	scripts:connect(record)
 	updates = Updates.new({
 		getSummary = function()
-			return getSummary(teamID, groups)
+			return getSummary(teamID, groups, enemyGroups)
 		end,
 		isIdle = function(unitID)
 			return isIdle(unitID) and not groups:isStandingBy(unitID)
@@ -317,6 +331,9 @@ local function newView(seat)
 		access = access,
 		updates = updates,
 		factoryExits = FactoryExits.new(),
+		enemyGroups = enemyGroups,
+		commanderWatch = CommanderWatch.new(teamID),
+		turretOrders = {},
 		groups = groups,
 		scripts = scripts,
 		awaitsStart = frame <= 0,
@@ -399,7 +416,7 @@ for _, source in ipairs({ Queries, Orders }) do
 end
 
 function methods.get_summary(teamID)
-	return getSummary(teamID, views[teamID].groups)
+	return getSummary(teamID, views[teamID].groups, views[teamID].enemyGroups)
 end
 
 function methods.give_orders(teamID, params)
@@ -582,6 +599,26 @@ end
 
 ---@param view McpTeamView
 ---@param frame integer
+local function recordThreats(view, frame)
+	view.enemyGroups:look(frame)
+	for _, event in ipairs(view.commanderWatch:check(view.enemyGroups:getVisible(), frame)) do
+		view.scripts:onEvent(event)
+		view.updates:record(event, frame)
+	end
+end
+
+---@param view McpTeamView
+---@param frame integer
+local function employTurrets(view, frame)
+	local _, _, isSpectator, playerTeamID = Spring.GetPlayerInfo(Spring.GetLocalPlayerID(), false)
+	-- the game's own widget looks after the player's turrets, unless they turned it off
+	if isSpectator or playerTeamID ~= view.seat.teamID then
+		Turrets.Employ(view.seat.teamID, view.turretOrders, frame)
+	end
+end
+
+---@param view McpTeamView
+---@param frame integer
 local function recordNews(view, frame)
 	for _, resource in ipairs(RESOURCES) do
 		local current, storage = GameFacts.GetResource(view.seat.teamID, resource)
@@ -611,6 +648,8 @@ end
 ---@param frame integer
 local function follow(view, frame)
 	try(view, recordNews, view, frame)
+	try(view, recordThreats, view, frame)
+	try(view, employTurrets, view, frame)
 	if not try(view, view.updates.tick, view.updates, frame) then
 		view.updates:clear() -- an event that cannot be sent would stop all later ones
 	end
@@ -907,6 +946,7 @@ function gadget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, _, attack
 		end
 		view.lastSpotted[unitID] = nil
 		view.isNewFactory[unitID] = nil
+		view.turretOrders[unitID] = nil
 	end
 end
 

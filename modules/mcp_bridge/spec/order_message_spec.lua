@@ -27,7 +27,7 @@ describe("MCP bridge order message", function()
 			"mcp_order|1|10||5",
 			"mcp_order|x|10||5|1",
 			"mcp_order|1|10||5|1|2",
-			"mcp_order|1|10|meta|5|1",
+			"mcp_order|1|10|super|5|1",
 			"mcp_order|1|10||-5|1",
 			"mcp_order|1|10|||1",
 			"mcp_order|1|10||5|nan",

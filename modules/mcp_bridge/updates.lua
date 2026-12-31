@@ -13,6 +13,7 @@ local EVENT_NAMES = {
 	unit_idle = true,
 	factory_blocked = true,
 	under_attack = true,
+	commander_threatened = true,
 	enemy_spotted = true,
 	enemy_destroyed = true,
 	resource_low = true,
@@ -31,7 +32,7 @@ local EVENT_NAMES = {
 }
 
 -- These do not wait for the least time between updates.
-local URGENT = { game_start = true, enemy_nuke_launched = true, missile_result = true }
+local URGENT = { game_start = true, commander_threatened = true, enemy_nuke_launched = true, missile_result = true }
 
 -- The first of these in a place is news that does not wait either. Those that follow in the same fight do.
 local ALARMS = { under_attack = true, unit_destroyed = true }
@@ -96,6 +97,7 @@ function Updates.new(callbacks)
 			"game_start",
 			"game_over",
 			"under_attack",
+			"commander_threatened",
 			"unit_idle",
 			"unit_destroyed",
 			"factory_blocked",

@@ -28,6 +28,7 @@ local EVENTS = {
 	unit_finished = true,
 	unit_destroyed = true,
 	under_attack = true,
+	commander_threatened = true,
 	enemy_spotted = true,
 	enemy_destroyed = true,
 }

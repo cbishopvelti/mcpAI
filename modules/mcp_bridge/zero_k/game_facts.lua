@@ -10,6 +10,10 @@ function GameFacts.IsEconomy(unitDef)
 	return GameFacts.IsExtractor(unitDef) or (not unitDef.isFactory and GameFacts.MakesEnergy(unitDef))
 end
 
+function GameFacts.IsCommander(unitDef)
+	return unitDef.customParams.commtype ~= nil or unitDef.customParams.dynamic_comm ~= nil
+end
+
 function GameFacts.IsAirPad(unitDef)
 	return unitDef.name == "staticrearm"
 end

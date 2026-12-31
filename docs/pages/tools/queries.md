@@ -19,9 +19,16 @@ None of these tools changes anything in the match.
       "idle_builders": [1680, 13475],
       "idle_factories": [],
       "visible_enemies": { "corgator": 1 },
-      "remembered_enemies": { "corhllt": 1, "corwin": 5 }
+      "remembered_enemies": { "corhllt": 1, "corwin": 5 },
+      "enemy_groups": [
+        { "x": 6950, "z": 5300, "units": { "corthud": 13 }, "metal": 1820, "heading": "E", "speed": 45 }
+      ]
     }
     ```
+
+### Enemy groups
+
+{{ section modules/mcp_bridge/README.md # Enemy groups }}
 
 ## `get_guide`
 
