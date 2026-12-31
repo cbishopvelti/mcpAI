@@ -117,6 +117,8 @@ describe("MCP bridge orders", function()
 				[SILO] = { name = "armsilo", buildOptions = {} },
 			},
 			includes = {
+				["modules/mcp_bridge/queries.lua"] = {},
+				["modules/mcp_bridge/standing_orders/troops.lua"] = {},
 				["modules/mcp_bridge/reach.lua"] = {
 					Split = function(unitIDs)
 						return table.filterArray(unitIDs, function(unitID)
@@ -213,6 +215,60 @@ describe("MCP bridge orders", function()
 		local result = orders.give_orders(MY_TEAM, { orders = { order } }, groups)
 		return assert(result).results[1]
 	end
+
+	it("takes them from a script, and tells it which units their group turns back", function()
+		local Scripts = SpecEnv.include(env, "modules/mcp_bridge/scripts/runner.lua")
+		local isScripted, events = false, {}
+		env.Spring.GetTimer = function()
+			return 0
+		end
+		env.Spring.DiffTimers = function()
+			return 0
+		end
+		boundTo[13] = 500
+		local scriptGroups = table.merge(groups, {
+			canScript = function()
+				return true
+			end,
+			isScripted = function()
+				return isScripted
+			end,
+			setScripted = function(_, _, value)
+				isScripted = value
+			end,
+			getScripted = function()
+				return { 11, 13 }
+			end,
+			onScriptOrder = function() end,
+			callTogether = function() end,
+			isAway = function()
+				return false
+			end,
+		})
+		local library = { checkSave = function() end, save = function() end, addRecords = function() end }
+		local scripts = Scripts.new(MY_TEAM, scriptGroups, library)
+		scripts:connect(function(event)
+			events[#events + 1] = event.text
+		end)
+		local result, err = scripts:run({
+			group = "army",
+			name = "test",
+			code = [[
+				give_orders({ command = "attack", target_id = 21 })
+				give_orders({ command = "build", unit_ids = { 11 }, name = "armsolar", x = 640, z = 640 })
+				local results = give_orders({ command = "move", x = 1000, z = 1 })
+				tell(#results[1].kept_back .. " kept back: " .. results[1].kept_back[1])
+				wait(1)]],
+		})
+		assert.is_nil(err)
+		assert.is_nil(result.problem)
+		assert.equal(3, #given)
+		assert.same({ "1 kept back: 13" }, events)
+		assert.same({}, directlyOrdered) -- else the script would lose its units
+		given = {}
+		scripts:onReturned("army", { 13 })
+		assert.same({ { { 13 }, CMD.MOVE, { 1000, 50, 1 }, {} } }, given)
+	end)
 
 	describe("with a building under construction", function()
 		local sites ---@type table<integer, integer>
