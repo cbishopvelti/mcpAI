@@ -48,6 +48,12 @@ The chat is fine, but there is no match or lobby for it. In order:
 Look at the [panel](panel.md#warnings), which says what is wrong and what to write in the chat. Most often the chat has ended
 its turn. It is still connected then, but only a message from you wakes it.
 
+### It says that the match was started without its code
+
+You added the AI in the lobby while a match was running. The lobby lets you do that, but its changes are for the next match: the
+players of a match are fixed when it starts. Leave the match and press **Start** in the lobby. The chat keeps its code, and gets
+its team when the new match loads. If it has ended its turn by then, tell it that the match has started.
+
 ### It stops at every call to ask for permission
 
 Allow the tools of `beyond-all-reason` for good in the client. A match takes hundreds of calls.

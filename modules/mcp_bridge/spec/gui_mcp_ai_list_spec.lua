@@ -711,6 +711,21 @@ describe("MCP AI List, the lobby add-on", function()
 		assert.are.same({ gametype = "BAR" }, lobby:MakeScriptTXT({ gametype = "BAR" }))
 	end)
 
+	it("says during a match which codes are for the next one, and gives codes to what the player adds", function()
+		openAiList(1)
+		click("mcp:any")
+		lobbyListeners.OnBattleAboutToStart()
+		gameName = "BAR"
+		assert.is_truthy(readDialog():find("is in the match that is running", 1, true))
+		openAiList(1)
+		click("mcp:any")
+		assert.are.equal(4, #getCode("AI over MCP (2)"))
+		assert.is_truthy(readDialog():find("is not in the match that is running", 1, true))
+		gameName = ""
+		widget:ActivateMenu()
+		assert.is_truthy(readDialog():find("Waiting for a chat", 1, true))
+	end)
+
 	it("leaves the port to the match", function()
 		lobbyListeners.OnBattleAboutToStart()
 		assert.is_nil(listener)

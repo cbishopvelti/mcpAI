@@ -63,6 +63,9 @@ local CONNECTED = [[
 
 %s]]
 local WAITING = "Waiting for a chat with this code..."
+local NEXT_MATCH = [[
+This one is not in the match that is running. Leave that match and press Start here. The chat gets its team then.]]
+local IN_MATCH = "This one is in the match that is running, where a chat can still join with the code."
 local WITHOUT_CODE = [[
 %s is connected, but not with this code. Paste the message in that chat. If it takes no code, restart Claude Desktop first.]]
 local HELPER_NEXT = "Claude says in the chat when it has started. Then tell it what to do."
@@ -99,6 +102,7 @@ local helper ---@type McpHelper
 local selector ---@type table? on the player's own row
 local connectWindow ---@type McpConnectWindow? while it is open
 local picksTimer = 0
+local matchKeys = {} ---@type table<string, any> client keys that the last match started with
 local optionsLobby ---@type table? the one whose options the lobby shows
 local helpSwitch ---@type { window: table, isOn: boolean }? in the last window with options, until the player applies it
 local originalLoadOptions ---@type function?
@@ -138,7 +142,17 @@ local function newCode()
 	return Codes.New(isTaken)
 end
 
+---The player can open the lobby during a match, and change what the next one will have.
+---@return boolean
+local function isMatchRunning()
+	return Spring.GetGameName() ~= ""
+end
+
 local function onBattleAboutToStart()
+	matchKeys = Picks.GetAis(getLobby())
+	if helper.clientKey then
+		matchKeys[helper.clientKey] = true
+	end
 	local modOptions = getLobby().modoptions
 	if modOptions then
 		-- set each time, because the lobby keeps them for its next match
@@ -454,7 +468,11 @@ local function fillConnectWindow()
 	end
 	local clientName = getConnected()[clientKey]
 	local waiting = getWaiting()
-	local shown = table.concat({ clientKey, clientName or "", waiting }, "\n")
+	local state = waiting ~= "" and WITHOUT_CODE:format(waiting) or WAITING
+	if isMatchRunning() then
+		state = matchKeys[clientKey] and IN_MATCH or NEXT_MATCH
+	end
+	local shown = table.concat({ clientKey, clientName or "", state }, "\n")
 	if shown == window.shown then
 		return
 	end
@@ -493,7 +511,7 @@ local function fillConnectWindow()
 		local message = ClientSetup.GetMessage(clientKey, role, getGameTitle())
 		addText(60, 40, 4, "Code: " .. clientKey)
 		addText(110, 160, 2, CODE_HELP:format(message))
-		addText(265, 60, 2, waiting ~= "" and WITHOUT_CODE:format(waiting) or WAITING)
+		addText(265, 60, 2, state)
 		addButton(dialog, "0%", "23%", "Copy message", "action_button", function(self)
 			Spring.SetClipboard(message)
 			self:SetCaption("Copied")
@@ -919,7 +937,7 @@ end
 
 local function listen()
 	-- the player can open the lobby during a match, which needs the port even while its bridge is still off
-	if not listener and Spring.GetGameName() == "" then
+	if not listener and not isMatchRunning() then
 		listener = Listener.new(getPort(), {
 			onLine = onLine,
 			onClose = onClose,
@@ -1027,10 +1045,11 @@ function widget:Update()
 	local now = Spring.GetTimer()
 	local passed = lastUpdate and Spring.DiffTimers(now, lastUpdate) or 0
 	lastUpdate = now
-	if not listener then
+	if listener then
+		listener:update(passed)
+	elseif not isMatchRunning() then
 		return
 	end
-	listener:update(passed)
 	picksTimer = picksTimer + passed
 	if picksTimer >= PICKS_SECONDS then
 		picksTimer = 0

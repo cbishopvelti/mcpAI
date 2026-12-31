@@ -10,6 +10,7 @@ the chat gets.
 - Two AIs on the same team have a code each.
 - Codes are new each time that the lobby starts. One that you did not use before the match still works in the match, and the
   [panel](panel.md) shows it.
+- What you add or change in the lobby during a match is for the next one. The window with the code says so.
 
 ## The row of an AI
 
