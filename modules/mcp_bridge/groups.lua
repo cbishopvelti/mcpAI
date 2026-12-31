@@ -1,0 +1,579 @@
+-- The groups that a client puts its units in, and the standing orders of each. Runs in the gadget's unsynced half, as
+-- the client's team.
+
+local Defend = require("modules/mcp_bridge/standing_orders/defend")
+local OrderMessage = require("modules/mcp_bridge/order_message")
+local OrderNames = require("modules/mcp_bridge/order_names")
+local StandingOrders = require("modules/mcp_bridge/standing_orders")
+local Troops = require("modules/mcp_bridge/standing_orders/troops")
+local UnitKinds = require("modules/mcp_bridge/unit_kinds")
+
+local MAX_GROUPS = 50
+local MAX_NAME_LENGTH = 40
+local NO_ORDER = "none"
+-- Each has all of the group go somewhere, so a group can have only one.
+local POSTS = { "defend", "attack_when_gathered", "scout" }
+-- The standing orders that a group keeps while a script commands it.
+local BESIDE_SCRIPTS = { retreat = true, avoid_guns = true }
+local JOIN_KINDS = { combat = true, builder = true }
+
+local KINDS, SEQUENCE = StandingOrders.KINDS, StandingOrders.SEQUENCE
+
+---@class McpGroup
+---@field name string
+---@field members table<UnitID, McpGroupMember>
+---@field factoryIDs UnitID[]
+---@field joinKind "combat"|"builder"
+---@field orders table<string, table> by kind
+---@field isEmptyReported boolean
+---@field isScripted boolean? whether a script commands it
+
+---@class McpGroupsCallbacks
+---@field isIdle fun(unitID: UnitID): boolean
+---@field record fun(event: table)
+
+---@class McpGroups
+---@field private teamID TeamID
+---@field private callbacks McpGroupsCallbacks
+---@field private groups table<string, McpGroup>
+---@field private calls table<UnitID, McpCallForHelp> from builders that were hit since the last turn
+---@field private groupByUnitID table<UnitID, McpGroup> a unit is in one group at most
+local Groups = {}
+Groups.__index = Groups
+
+---@param name any
+---@return string
+local function getMissingText(name)
+	return string.format("There is no group %s; set_group makes one", tostring(name))
+end
+
+---@param teamID TeamID
+---@return McpGroups
+function Groups.new(teamID)
+	return setmetatable({ teamID = teamID, groups = {}, groupByUnitID = {}, calls = {} }, Groups)
+end
+
+---To be called before anything else.
+---@param callbacks McpGroupsCallbacks
+function Groups:connect(callbacks)
+	self.callbacks = callbacks
+end
+
+---@param unitID any
+---@return boolean
+function Groups:isOwnUnit(unitID)
+	return type(unitID) == "number"
+		and unitID % 1 == 0
+		and Spring.GetUnitTeam(unitID) == self.teamID
+		and not Spring.GetUnitIsDead(unitID)
+end
+
+---@private
+---@param unitID UnitID
+function Groups:drop(unitID)
+	local group = self.groupByUnitID[unitID]
+	if group then
+		group.members[unitID] = nil
+		self.groupByUnitID[unitID] = nil
+	end
+end
+
+---Adding a member again makes it new to the standing orders.
+---@private
+---@param group McpGroup
+---@param unitID UnitID
+function Groups:add(group, unitID)
+	self:drop(unitID)
+	group.members[unitID] = { unitID = unitID, isReleased = false }
+	group.isEmptyReported = false
+	self.groupByUnitID[unitID] = group
+end
+
+---@private
+---@param group McpGroup
+function Groups:prune(group)
+	for _, unitID in ipairs(table.sortedKeys(group.members)) do
+		if not self:isOwnUnit(unitID) then
+			self:drop(unitID)
+		end
+	end
+	group.factoryIDs = table.filterArray(group.factoryIDs, function(unitID)
+		return self:isOwnUnit(unitID)
+	end)
+end
+
+---@private
+---@param group McpGroup
+---@return McpTroops
+function Groups:getTroops(group)
+	local members = {}
+	for _, unitID in ipairs(table.sortedKeys(group.members)) do
+		if self:isOwnUnit(unitID) and not Spring.GetUnitIsBeingBuilt(unitID) then
+			members[#members + 1] = group.members[unitID]
+		end
+	end
+	return {
+		teamID = self.teamID,
+		frame = Spring.GetGameFrame(),
+		members = members,
+		orders = group.orders,
+		isTaken = {},
+		isIdle = self.callbacks.isIdle,
+		command = function(unitIDs, commandID, params, isQueued)
+			Spring.SendLuaRulesMsg(OrderMessage.Encode({
+				teamID = self.teamID,
+				unitIDs = unitIDs,
+				commandID = commandID,
+				params = params,
+				options = isQueued and { "shift" } or {},
+			}))
+		end,
+		report = function(kind, unitName, x, z)
+			self.callbacks.record({
+				event = "standing_order_fired",
+				group = group.name,
+				order = kind,
+				name = unitName,
+				x = math.floor(x),
+				z = math.floor(z),
+			})
+		end,
+		finish = function(kind, reason)
+			group.orders[kind] = nil
+			self.callbacks.record({
+				event = "standing_order_ended",
+				group = group.name,
+				order = kind,
+				reason = reason,
+			})
+		end,
+	}
+end
+
+---@private
+---@param group McpGroup
+---@param withUnitIDs boolean lists the units by type, instead of counting them
+---@return table
+function Groups:describe(group, withUnitIDs)
+	self:prune(group)
+	local troops = self:getTroops(group)
+	local units, currentOrders = {}, {}
+	local count, sumHealth, sumX, sumZ = 0, 0, 0, 0
+	for _, unitID in ipairs(table.sortedKeys(group.members)) do
+		local unitDefID = Spring.GetUnitDefID(unitID)
+		local name = UnitDefs[unitDefID].name
+		local isFactory = UnitKinds.GetKind(unitDefID) == "factory"
+		local order = OrderNames.GetCurrent(unitID, isFactory) or NO_ORDER
+		if withUnitIDs then
+			units[name] = units[name] or {}
+			table.insert(units[name], unitID)
+		else
+			units[name] = (units[name] or 0) + 1
+		end
+		currentOrders[order] = (currentOrders[order] or 0) + 1
+		local health, maxHealth = Spring.GetUnitHealth(unitID)
+		local x, _, z = Spring.GetUnitPosition(unitID)
+		count = count + 1
+		sumHealth, sumX, sumZ = sumHealth + health / maxHealth, sumX + x, sumZ + z
+	end
+	local standingOrders = {}
+	for kind, order in pairs(group.orders) do
+		standingOrders[kind] = KINDS[kind].describe(troops, order)
+	end
+	return {
+		group = group.name,
+		units = units,
+		health = sumHealth / count < 0.995 and math.floor(sumHealth / count * 100 + 0.5) / 100 or nil,
+		x = count > 0 and math.floor(sumX / count) or nil,
+		z = count > 0 and math.floor(sumZ / count) or nil,
+		orders = currentOrders,
+		join_from = group.factoryIDs[1] and group.factoryIDs or nil,
+		join_kind = group.factoryIDs[1] and group.joinKind or nil,
+		standing_orders = standingOrders,
+		script = group.isScripted or nil,
+	}
+end
+
+--------------------------------------------------------------------------------
+-- For the game ----------------------------------------------------------------
+
+---To be called once a second.
+function Groups:tick()
+	self:answerCalls()
+	for _, name in ipairs(table.sortedKeys(self.groups)) do
+		local group = self.groups[name]
+		self:prune(group)
+		if not next(group.members) and not group.factoryIDs[1] and not group.isEmptyReported then
+			group.isEmptyReported = true
+			self.callbacks.record({ event = "group_empty", group = name })
+		end
+		local troops = self:getTroops(group)
+		for _, kind in ipairs(SEQUENCE) do
+			if group.orders[kind] then
+				KINDS[kind].tick(troops, group.orders[kind])
+			end
+		end
+	end
+end
+
+---@param unitID UnitID
+---@param unitDefID UnitDefID
+---@param factoryID UnitID
+function Groups:onProduced(unitID, unitDefID, factoryID)
+	for _, name in ipairs(table.sortedKeys(self.groups)) do
+		local group = self.groups[name]
+		if table.contains(group.factoryIDs, factoryID) and UnitKinds.GetKind(unitDefID) == group.joinKind then
+			self:add(group, unitID)
+			return
+		end
+	end
+end
+
+---@param unitID UnitID
+---@param damageID integer?
+function Groups:onDestroyed(unitID, damageID)
+	for _, name in ipairs(table.sortedKeys(self.groups)) do
+		local group = self.groups[name]
+		for _, kind in ipairs(SEQUENCE) do
+			local onDestroyed = KINDS[kind].onDestroyed
+			if onDestroyed and group.orders[kind] then
+				onDestroyed(self:getTroops(group), group.orders[kind], unitID, damageID)
+			end
+		end
+	end
+end
+
+---To be called when an enemy hits one of the team's units.
+---@param unitID UnitID
+function Groups:onHit(unitID)
+	local unitDefID = Spring.GetUnitDefID(unitID)
+	local unitType = unitDefID and Troops.GetDefType(unitDefID)
+	if unitType and unitType.isMobile and UnitKinds.GetKind(unitDefID) == "builder" then
+		local x, _, z = Spring.GetUnitPosition(unitID)
+		self.calls[unitID] = { name = unitType.name, x = x, z = z, frame = Spring.GetGameFrame() }
+	end
+end
+
+---Sends the nearest group that helps builders to each one that was hit.
+---@private
+function Groups:answerCalls()
+	for _, unitID in ipairs(table.sortedKeys(self.calls)) do
+		local call = self.calls[unitID]
+		local nearest, nearestDistance
+		for _, name in ipairs(table.sortedKeys(self.groups)) do
+			local group = self.groups[name]
+			local order = group.orders.defend
+			local distance = order and Defend.GetDistanceTo(self:getTroops(group), order, call)
+			if distance and (not nearest or distance < nearestDistance) then
+				nearest, nearestDistance = order, distance
+			end
+		end
+		if nearest then
+			nearest.call = call
+		end
+	end
+	self.calls = {}
+end
+
+---An order from the client or a person goes before what the group does by itself.
+---@param unitIDs UnitID[]
+---@param isByPerson boolean
+function Groups:onDirectOrder(unitIDs, isByPerson)
+	for _, unitID in ipairs(unitIDs) do
+		local group = self.groupByUnitID[unitID]
+		if group then
+			local member = group.members[unitID]
+			member.isReleased, member.isWithPerson, member.heldBy = true, isByPerson, nil
+			member.orderedFrame = Spring.GetGameFrame()
+			if member.retreat then
+				member.retreat = "overruled"
+			end
+		end
+	end
+end
+
+---Whether a unit without orders is where its group wants it.
+---@param unitID UnitID
+---@return boolean
+function Groups:isStandingBy(unitID)
+	local group = self.groupByUnitID[unitID]
+	if not group then
+		return false
+	end
+	if group.isScripted and not group.members[unitID].isReleased then
+		return true
+	end
+	for kind, order in pairs(group.orders) do
+		if KINDS[kind].isStandingBy(group.members[unitID], order) then
+			return true
+		end
+	end
+	return false
+end
+
+---The members that an order to the whole group reaches: all but those that retreat.
+---@param name any
+---@return UnitID[]? unitIDs
+---@return integer|string retreatingOrErr
+function Groups:getOrderable(name)
+	local group = self.groups[name]
+	if not group then
+		return nil, getMissingText(name)
+	end
+	self:prune(group)
+	local unitIDs, retreating = {}, 0
+	for _, unitID in ipairs(table.sortedKeys(group.members)) do
+		if group.members[unitID].retreat == "away" then
+			retreating = retreating + 1
+		else
+			unitIDs[#unitIDs + 1] = unitID
+		end
+	end
+	if not unitIDs[1] then
+		return nil,
+			retreating > 0 and string.format("All %d units of %s are retreating", retreating, name) or string.format(
+				"The group %s has no units",
+				name
+			)
+	end
+	return unitIDs, retreating
+end
+
+---The members that a script may command: all but those that retreat, turn back from a gun, or got a direct order.
+---@param name string
+---@return UnitID[]
+function Groups:getScripted(name)
+	local unitIDs = {}
+	local group = self.groups[name]
+	if group then
+		for _, unitID in ipairs(table.sortedKeys(group.members)) do
+			local member = group.members[unitID]
+			local isTurningBack = member.heldBy and not self.callbacks.isIdle(unitID)
+			if self:isOwnUnit(unitID) and not member.retreat and not member.isReleased and not isTurningBack then
+				unitIDs[#unitIDs + 1] = unitID
+			end
+		end
+	end
+	return unitIDs
+end
+
+---@param name any
+---@return boolean canScript
+---@return string? err
+function Groups:canScript(name)
+	local group = self.groups[name]
+	if not group then
+		return false, getMissingText(name)
+	end
+	for kind in pairs(group.orders) do
+		if not BESIDE_SCRIPTS[kind] then
+			return false, "A script takes the place of " .. kind .. ". Cancel that with set_group first"
+		end
+	end
+	return true
+end
+
+---Units that wait in front of a gun move again when their script says so.
+---@param unitIDs UnitID[] of a script's group
+function Groups:onScriptOrder(unitIDs)
+	for _, unitID in ipairs(unitIDs) do
+		self.groupByUnitID[unitID].members[unitID].heldBy = nil
+	end
+end
+
+---@param name string
+---@return boolean
+function Groups:isScripted(name)
+	local group = self.groups[name]
+	return group ~= nil and group.isScripted == true
+end
+
+---@param unitID UnitID
+---@return string? name of its group, if a script commands the unit
+function Groups:getScriptGroup(unitID)
+	local group = self.groupByUnitID[unitID]
+	if group and group.isScripted and not group.members[unitID].isReleased then
+		return group.name
+	end
+end
+
+---@param name string
+---@param isScripted boolean
+function Groups:setScripted(name, isScripted)
+	if self.groups[name] then
+		self.groups[name].isScripted = isScripted
+	end
+end
+
+--------------------------------------------------------------------------------
+-- Methods ---------------------------------------------------------------------
+
+---@param params table
+---@param key string
+---@return any[]? list empty when it was left out
+---@return string? err
+local function readList(params, key)
+	local list = params[key]
+	if list == nil then
+		return {}
+	elseif type(list) ~= "table" then
+		return nil, key .. " must be a list"
+	end
+	return list
+end
+
+---@private
+---@param group McpGroup
+---@param params table
+---@return { add: UnitID[], remove: any[], skipped: any[], factoryIDs: UnitID[]?, joinKind: string, cancel: string[], orders: table<string, table> }? changes
+---@return string? err
+function Groups:readChanges(group, params)
+	local changes = { skipped = {}, orders = {}, joinKind = params.join_kind or group.joinKind }
+	local lists = {}
+	for _, key in ipairs({ "add", "remove", "join_from", "cancel" }) do
+		local list, err = readList(params, key)
+		if not list then
+			return nil, err
+		end
+		lists[key] = list
+	end
+	changes.remove, changes.cancel = lists.remove, lists.cancel
+
+	changes.add = {}
+	for _, unitID in ipairs(lists.add) do
+		local list = self:isOwnUnit(unitID) and changes.add or changes.skipped
+		list[#list + 1] = unitID
+	end
+	if params.join_from ~= nil then
+		for _, unitID in ipairs(lists.join_from) do
+			if not self:isOwnUnit(unitID) or UnitKinds.GetKind(Spring.GetUnitDefID(unitID)) ~= "factory" then
+				return nil, string.format("join_from: %s is not one of your factories", tostring(unitID))
+			end
+		end
+		changes.factoryIDs = lists.join_from
+	end
+	if not JOIN_KINDS[changes.joinKind] then
+		return nil, "join_kind must be combat or builder"
+	end
+	for _, kind in ipairs(lists.cancel) do
+		if not KINDS[kind] then
+			return nil, "cancel must hold any of: " .. table.concat(SEQUENCE, ", ")
+		end
+	end
+	for _, kind in ipairs(SEQUENCE) do
+		if params[kind] ~= nil then
+			if type(params[kind]) ~= "table" then
+				return nil, kind .. " must be an object"
+			end
+			local previous = not table.contains(lists.cancel, kind) and group.orders[kind] or nil
+			local order, err = KINDS[kind].read(params[kind], self.teamID, previous)
+			if not order then
+				return nil, kind .. ": " .. err
+			end
+			changes.orders[kind] = order
+		end
+	end
+	if group.isScripted then
+		for kind in pairs(changes.orders) do
+			if not BESIDE_SCRIPTS[kind] then
+				return nil,
+					"A script commands " .. group.name .. ", so it takes no " .. kind .. ". Use stop_script first"
+			end
+		end
+	end
+	local function isActive(kind)
+		return changes.orders[kind] or (group.orders[kind] and not table.contains(lists.cancel, kind))
+	end
+	if #table.filterArray(POSTS, isActive) > 1 then
+		return nil,
+			"A group does only one of " .. table.concat(POSTS, ", ") .. ". Put the other in cancel, or make two groups"
+	end
+	return changes
+end
+
+---@private
+---@param group McpGroup
+function Groups:disband(group)
+	for unitID in pairs(table.copy(group.members)) do
+		self:drop(unitID)
+	end
+	self.groups[group.name] = nil
+end
+
+---Changes nothing when it returns an error.
+---@param params table
+---@return table? result
+---@return string? err
+function Groups:set(params)
+	local name = params.group
+	if type(name) ~= "string" or name == "" or #name > MAX_NAME_LENGTH then
+		return nil, "group must be a name of 1 to " .. MAX_NAME_LENGTH .. " characters"
+	end
+	local group = self.groups[name]
+	if params.disband then
+		if not group then
+			return nil, getMissingText(name)
+		end
+		self:disband(group)
+		return { group = name, disbanded = true }
+	end
+
+	local isNew = group == nil
+	group = group
+		or { name = name, members = {}, factoryIDs = {}, joinKind = "combat", orders = {}, isEmptyReported = false }
+	local changes, err = self:readChanges(group, params)
+	if not changes then
+		return nil, err
+	elseif isNew and not changes.add[1] and not (changes.factoryIDs and changes.factoryIDs[1]) then
+		return nil, "A new group needs living units of yours in add, or factories in join_from"
+	elseif isNew and table.count(self.groups) >= MAX_GROUPS then
+		return nil, "You have " .. MAX_GROUPS .. " groups already; disband one"
+	end
+
+	self.groups[name] = group
+	group.factoryIDs, group.joinKind = changes.factoryIDs or group.factoryIDs, changes.joinKind
+	group.isEmptyReported = group.isEmptyReported and not group.factoryIDs[1]
+	for _, unitID in ipairs(changes.remove) do
+		if group.members[unitID] then
+			self:drop(unitID)
+		end
+	end
+	for _, unitID in ipairs(changes.add) do
+		self:add(group, unitID)
+	end
+	local troops = self:getTroops(group)
+	for _, kind in ipairs(changes.cancel) do
+		if group.orders[kind] then
+			KINDS[kind].stop(troops, group.orders[kind])
+			group.orders[kind] = nil
+		end
+	end
+	for kind, order in pairs(changes.orders) do
+		group.orders[kind] = order
+		KINDS[kind].start(troops, order)
+	end
+	local result = self:describe(group, false)
+	result.skipped = changes.skipped[1] and changes.skipped or nil
+	return result
+end
+
+---@param params table
+---@return table? result
+---@return string? err
+function Groups:list(params)
+	local name = params.group
+	if name ~= nil then
+		local group = self.groups[name]
+		if not group then
+			return nil, getMissingText(name)
+		end
+		return { groups = { self:describe(group, true) } }
+	end
+	local rows = {}
+	for i, groupName in ipairs(table.sortedKeys(self.groups)) do
+		rows[i] = self:describe(self.groups[groupName], false)
+	end
+	return { groups = rows }
+end
+
+return Groups

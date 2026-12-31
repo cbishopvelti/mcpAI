@@ -1,0 +1,315 @@
+-- Decides when the server gets an update, and which events it carries.
+
+local MAX_EVENTS = 200
+local MERGE_CELL_SIZE = 512 -- elmos
+local MAX_ATTACKERS = 10
+local MINOR_HITS = 3 -- this many hits on a minor building are worth waking for
+
+local EVENT_NAMES = {
+	game_start = true,
+	game_over = true,
+	unit_finished = true,
+	unit_destroyed = true,
+	unit_idle = true,
+	factory_blocked = true,
+	under_attack = true,
+	enemy_spotted = true,
+	enemy_destroyed = true,
+	resource_low = true,
+	resource_full = true,
+	standing_order_fired = true,
+	standing_order_ended = true,
+	group_empty = true,
+	script_message = true,
+	script_failed = true,
+	script_ended = true,
+	missile_ready = true,
+	missile_launched = true,
+	missile_result = true,
+	enemy_nuke_launched = true,
+	enemy_nuke_result = true,
+}
+
+-- These do not wait for the least time between updates.
+local URGENT = { enemy_nuke_launched = true, missile_result = true }
+
+local MERGED = { enemy_nuke_launched = true }
+local MERGED_BY_AREA = { under_attack = true }
+local MERGED_BY_ORDER = { standing_order_fired = true }
+local MERGED_BY_AREA_AND_NAME = { unit_destroyed = true, enemy_spotted = true, enemy_destroyed = true }
+
+-- Fractions of storage. A state ends further out than it begins, so a level on the edge is reported once.
+local LOW_BEGINS, LOW_ENDS = 0.02, 0.1
+local FULL_BEGINS, FULL_ENDS = 0.98, 0.9
+
+local LIMITS = {
+	interval_seconds = { min = 5, max = 600 },
+	min_gap_seconds = { min = 1, max = 120 },
+}
+
+---@class McpUpdates
+---@field private callbacks McpUpdatesCallbacks
+---@field private settings { interval_seconds: number, min_gap_seconds: number, wake_on: string[] }
+---@field private wakes table<string, boolean>
+---@field private events table[]
+---@field private mergeable table<string, table>
+---@field private minor table<table, boolean> attacks on nothing but minor buildings
+---@field private dropped integer
+---@field private wakePending boolean
+---@field private isUrgent boolean
+---@field private lastSentFrame integer
+---@field private resourceStates table<string, "low"|"full"|nil>
+local Updates = {}
+Updates.__index = Updates
+
+---@class McpUpdatesCallbacks
+---@field getSummary fun(): table
+---@field isIdle fun(unitID: UnitID): boolean
+---@field send fun(message: table)
+
+---@param callbacks McpUpdatesCallbacks
+---@return McpUpdates
+function Updates.new(callbacks)
+	local self = setmetatable({
+		callbacks = callbacks,
+		settings = { interval_seconds = 60, min_gap_seconds = 20, wake_on = {} },
+		resourceStates = {},
+		lastSentFrame = 0,
+	}, Updates)
+	self:clear()
+	self:configure({
+		wake_on = {
+			"game_start",
+			"game_over",
+			"under_attack",
+			"unit_idle",
+			"unit_destroyed",
+			"factory_blocked",
+			"standing_order_ended",
+			"group_empty",
+			"script_message",
+			"script_failed",
+			"script_ended",
+			"missile_ready",
+			"missile_launched",
+			"missile_result",
+			"enemy_nuke_launched",
+			"enemy_nuke_result",
+		},
+	})
+	return self
+end
+
+function Updates:clear()
+	self.events = {}
+	self.mergeable = {}
+	self.minor = {}
+	self.dropped = 0
+	self.wakePending = false
+	self.isUrgent = false
+end
+
+---@param frame integer
+function Updates:restart(frame)
+	self:clear()
+	self.resourceStates = {}
+	self.lastSentFrame = frame
+end
+
+---@param params table
+---@return table? settings
+---@return string? err
+function Updates:configure(params)
+	for name, limit in pairs(LIMITS) do
+		local value = params[name]
+		if value ~= nil and (type(value) ~= "number" or value < limit.min or value > limit.max) then
+			return nil, string.format("%s must be a number from %d to %d", name, limit.min, limit.max)
+		end
+	end
+	local wakeOn = params.wake_on
+	if wakeOn ~= nil then
+		if type(wakeOn) ~= "table" then
+			return nil, "wake_on must be a list of event names"
+		end
+		for _, name in ipairs(wakeOn) do
+			if not EVENT_NAMES[name] then
+				return nil, "Unknown event in wake_on: " .. tostring(name)
+			end
+		end
+		self.settings.wake_on = wakeOn
+		self.wakes = {}
+		for _, name in ipairs(wakeOn) do
+			self.wakes[name] = true
+		end
+	end
+	self.settings.interval_seconds = params.interval_seconds or self.settings.interval_seconds
+	self.settings.min_gap_seconds = params.min_gap_seconds or self.settings.min_gap_seconds
+	return self.settings
+end
+
+local function mergeKey(event)
+	local name = event.event
+	if MERGED[name] then
+		return name
+	end
+	if MERGED_BY_ORDER[name] then
+		return name .. ":" .. event.order .. ":" .. event.group
+	end
+	if not MERGED_BY_AREA[name] and not MERGED_BY_AREA_AND_NAME[name] then
+		return
+	end
+	local cellX = math.floor((event.x or 0) / MERGE_CELL_SIZE)
+	local cellZ = math.floor((event.z or 0) / MERGE_CELL_SIZE)
+	local key = name .. ":" .. cellX .. ":" .. cellZ
+	return MERGED_BY_AREA_AND_NAME[name] and (key .. ":" .. tostring(event.name)) or key
+end
+
+---Adds who did it to an event, which may stand for several hits.
+---@param event table
+---@param attacker table empty for one that the team does not know
+local function addAttacker(event, attacker)
+	if not attacker.unit_id then
+		event.unknown_attacker = true
+		return
+	end
+	event.attackers = event.attackers or {}
+	for _, earlier in ipairs(event.attackers) do
+		if earlier.unit_id == attacker.unit_id then
+			return
+		end
+	end
+	if #event.attackers < MAX_ATTACKERS then
+		event.attackers[#event.attackers + 1] = attacker
+	end
+end
+
+---@param event table `event`, plus the fields the protocol lists for it; `name` instead of `names`, and one
+--- `attacker` for `attackers`
+---@param frame integer
+---@param isMinor boolean? for an attack on a building that matters little
+function Updates:record(event, frame, isMinor)
+	if self.wakes[event.event] then
+		self.wakePending = true
+		self.isUrgent = self.isUrgent or URGENT[event.event] or false
+	end
+
+	local attacker = event.attacker
+	event.attacker = nil
+	local key = mergeKey(event)
+	local earlier = key and self.mergeable[key]
+	if attacker then
+		addAttacker(earlier or event, attacker)
+	end
+	if earlier then
+		if not isMinor then
+			self.minor[earlier] = nil
+		end
+		earlier.count = earlier.count + 1
+		if earlier.names and not table.contains(earlier.names, event.name) then
+			earlier.names[#earlier.names + 1] = event.name
+		end
+		return
+	end
+
+	self.minor[event] = (isMinor and key) and true or nil -- only merged events count their hits
+	event.frame = frame
+	event.time = math.floor(frame / Game.gameSpeed)
+	if key then
+		event.count = 1
+		self.mergeable[key] = event
+		if MERGED_BY_AREA[event.event] or MERGED_BY_ORDER[event.event] then
+			event.names = { event.name }
+			event.name = nil
+		end
+	end
+	if #self.events >= MAX_EVENTS then
+		-- the merge table may still point at the discarded event, which then only loses its count
+		table.remove(self.events, 1)
+		self.dropped = self.dropped + 1
+	end
+	self.events[#self.events + 1] = event
+end
+
+---@param resource "metal"|"energy"
+---@param current number
+---@param storage number
+---@param frame integer
+function Updates:checkResource(resource, current, storage, frame)
+	if storage <= 0 then
+		return
+	end
+	local fraction = current / storage
+	local state = self.resourceStates[resource]
+	if (state == "low" and fraction > LOW_ENDS) or (state == "full" and fraction < FULL_ENDS) then
+		state = nil
+	end
+	if state == nil then
+		if fraction < LOW_BEGINS then
+			state = "low"
+		elseif fraction > FULL_BEGINS then
+			state = "full"
+		end
+		if state then
+			self:record({ event = "resource_" .. state, resource = resource }, frame)
+		end
+	end
+	self.resourceStates[resource] = state
+end
+
+---@param reason "schedule"|"event"
+---@param frame integer
+function Updates:send(reason, frame)
+	local events = {}
+	for _, event in ipairs(self.events) do
+		if event.event ~= "unit_idle" or self.callbacks.isIdle(event.unit_id) then
+			events[#events + 1] = event
+		end
+	end
+	self.callbacks.send({
+		type = "update",
+		reason = reason,
+		summary = self.callbacks.getSummary(),
+		events = events,
+		dropped_events = self.dropped,
+	})
+	self:clear()
+	self.lastSentFrame = frame
+end
+
+---@private
+---@param event table
+---@return boolean
+function Updates:isWaking(event)
+	if not self.wakes[event.event] or (self.minor[event] and event.count < MINOR_HITS) then
+		return false
+	end
+	return event.event ~= "unit_idle" or self.callbacks.isIdle(event.unit_id)
+end
+
+---@private
+---@return boolean
+function Updates:hasWakingEvent()
+	for _, event in ipairs(self.events) do
+		if self:isWaking(event) then
+			return true
+		end
+	end
+	return false
+end
+
+---@param frame integer
+function Updates:tick(frame)
+	local elapsed = (frame - self.lastSentFrame) / Game.gameSpeed
+	if self.wakePending and (self.isUrgent or elapsed >= self.settings.min_gap_seconds) then
+		self.wakePending = self:hasWakingEvent()
+		if self.wakePending then
+			self:send("event", frame)
+			return
+		end
+	end
+	if elapsed >= self.settings.interval_seconds then
+		self:send("schedule", frame)
+	end
+end
+
+return Updates

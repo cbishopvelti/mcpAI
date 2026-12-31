@@ -1,0 +1,9 @@
+# What the engine leaves out of the archive
+/.git
+/.gitattributes
+/.gitignore
+/.stylua.toml
+/server
+/LICENSE
+/README.md
+/run_specs.sh

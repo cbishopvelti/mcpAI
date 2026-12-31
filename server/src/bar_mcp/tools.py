@@ -1,0 +1,614 @@
+"""The bridge's methods as MCP tools: one model per method, holding its parameters.
+
+The parameters are described in modules/mcp_bridge/README.md. The widget applies the defaults and checks the values
+against the game; the models give the LLM a schema and catch mistakes that need no game to find.
+"""
+
+from __future__ import annotations
+
+import inspect
+from typing import Annotated, Any, Literal
+
+from mcp.types import Tool, ToolAnnotations
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+
+# Claude Desktop cut a longer call off, and the update was lost with it.
+MAX_WAIT_SECONDS = 120
+
+EventName = Literal[
+    "game_start",
+    "game_over",
+    "unit_finished",
+    "unit_destroyed",
+    "unit_idle",
+    "factory_blocked",
+    "under_attack",
+    "enemy_spotted",
+    "enemy_destroyed",
+    "resource_low",
+    "resource_full",
+    "standing_order_fired",
+    "standing_order_ended",
+    "group_empty",
+    "script_message",
+    "script_failed",
+    "script_ended",
+    "missile_ready",
+    "missile_launched",
+    "missile_result",
+    "enemy_nuke_launched",
+    "enemy_nuke_result",
+]
+StandingOrder = Literal[
+    "retreat",
+    "attack_when_gathered",
+    "defend",
+    "scout",
+    "avoid_guns",
+    "balance_economy",
+    "rebuild",
+    "claim_metal",
+    "reclaim",
+]
+
+X = Annotated[float, Field(description="Elmos from the west edge")]
+Z = Annotated[float, Field(description="Elmos from the north edge")]
+Radius = Annotated[float, Field(gt=0, description="Elmos")]
+UnitName = Annotated[str, Field(description="Internal unit name, such as armcom")]
+Code = Annotated[
+    str,
+    BeforeValidator(lambda code: str(code).strip() if isinstance(code, str | int) else code),
+    Field(pattern="^[0-9]{4}$"),
+]
+Facing = Annotated[int, Field(ge=0, le=3, description="0 south, 1 east, 2 north, 3 west. Default 0")]
+
+
+class Params(BaseModel):
+    """The docstring of a subclass is the description of its tool."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class ActingParams(Params):
+    """Parameters of a tool after which the LLM mostly has nothing to do but wait."""
+
+    then_wait: Annotated[
+        bool | None,
+        Field(description="true: then wait as wait_for_update does, and return the update too. Saves that call"),
+    ] = None
+
+
+class GetSummary(Params):
+    """The state of your team: resources, unit counts by name, idle builders and factories, visible enemies.
+
+    `metal` and `energy` have `income`, `expense` and `pull` per second; `pull` over `income` with little in
+    `current` means construction is stalling.
+    """
+
+
+class GetGuide(Params):
+    """How this match is won, and a short strategy guide for your faction and this map. Read it once, at the start."""
+
+
+class GetMap(Params):
+    """The map: size in elmos, terrain, wind, your start position, and where metal spots and geothermal vents are.
+
+    Metal spots limit your economy. Spots are `[x, z]`, grouped by who holds them.
+    """
+
+
+class GetOverview(Params):
+    """A small picture of the whole map, to plan attacks and expansion with.
+
+    `terrain` and `enemies` are rows from north to south, one character per cell from west to east. A cell is `cell` elmos
+    wide. In `terrain`, `.` is open ground, `^` too steep for tanks and `~` deep water. In `enemies`, a digit is how many
+    known enemy buildings can hit ground units or ships there, and `b` is unarmed buildings. Mobile enemies are not in it.
+    """
+
+
+class GetPath(Params):
+    """How far a place is for a unit of yours, whether it can get there, and which known enemy guns cover the way.
+
+    `seconds` is the time at full speed. When `reachable` is false, the last of the `waypoints` is as near as it gets.
+    """
+
+    unit_id: int
+    x: X
+    z: Z
+
+
+class ListTeams(Params):
+    """The teams in the game, and which are allies and enemies."""
+
+
+class ListUnits(Params):
+    """Units you can see, gathered into areas, optionally by owner, kind, name or place.
+
+    An area has its centre, and `units` by name: IDs for your factories and mobile units, counts for the rest, `unknown`
+    for enemies seen only on radar. Its `health` is the mean, from 0 to 1, left out when full.
+    `remembered` are enemy buildings that you saw earlier and cannot see now: they may be gone. `remembered_armed` has
+    the range of the armed ones in elmos, and their places as `[x, z, last_seen]`. To attack one, give its `x` and `z`.
+
+    Rows for single units cost far more to read, so ask for them only with a filter. `x`, `z` and `radius` go together.
+    """
+
+    scope: Annotated[Literal["own", "ally", "enemy"] | None, Field(description="Default own")] = None
+    kind: Literal["builder", "factory", "combat", "building", "economy"] | None = None
+    name: UnitName | None = None
+    x: X | None = None
+    z: Z | None = None
+    radius: Radius | None = None
+    detail: Annotated[
+        Literal["areas", "ids", "units"] | None,
+        Field(description="Default areas. ids: areas with the ID of every unit. units: a row for each unit"),
+    ] = None
+    limit: Annotated[int | None, Field(ge=1, le=500, description="Areas or units. Default 100")] = None
+
+
+class GetUnit(Params):
+    """One unit in detail: health, its queue of orders, what it can build, its states, and its missiles, if it has any."""
+
+    unit_id: int
+
+
+class GetUnitType(Params):
+    """What a type of unit costs and can do. Look a unit up before you build many of it."""
+
+    name: UnitName
+
+
+class ListBuildOptions(Params):
+    """What a builder or factory of yours can build, with costs. The names are what `build` and `produce` take."""
+
+    unit_id: int
+
+
+class FindBuildPosition(Params):
+    """The nearest legal place for a building, to know it beforehand. A `build` order finds the same place by itself."""
+
+    name: UnitName
+    x: X
+    z: Z
+    radius: Annotated[float | None, Field(gt=0, le=2000, description="Elmos to search. Default 600")] = None
+    facing: Facing | None = None
+
+
+class ListFeatures(Params):
+    """Wrecks, rocks and trees near a place, with the metal and energy that reclaiming them gives.
+
+    They are gathered into circles, whose `x`, `z` and `radius` a reclaim or resurrect order takes. `wrecks` are the
+    units that can be resurrected.
+    """
+
+    x: X
+    z: Z
+    radius: Radius
+    detail: Annotated[
+        Literal["areas", "features"] | None, Field(description="Default areas. features: a row for each, with its ID")
+    ] = None
+    limit: Annotated[int | None, Field(ge=1, description="Areas or features. Default 50")] = None
+
+
+class Order(Params):
+    unit_ids: Annotated[
+        list[int] | None, Field(min_length=1, description="Your own units that carry out the order")
+    ] = None
+    group: Annotated[str | None, Field(description="In place of unit_ids: a group of set_group")] = None
+    command: Literal[
+        "move",
+        "fight",
+        "patrol",
+        "attack",
+        "guard",
+        "load",
+        "capture",
+        "repair",
+        "reclaim",
+        "resurrect",
+        "unload",
+        "build",
+        "produce",
+        "dgun",
+        "stockpile",
+        "stop",
+        "wait",
+        "self_destruct",
+        "fire_state",
+        "move_state",
+        "repeat",
+        "on_off",
+        "cloak",
+    ]
+    queue: Annotated[
+        bool | None, Field(description="true adds to the end of the queue; false, the default, replaces the queue")
+    ] = None
+    x: X | None = None
+    z: Z | None = None
+    radius: Radius | None = None
+    target_id: Annotated[int | None, Field(description="Unit ID")] = None
+    feature_id: int | None = None
+    name: UnitName | None = None
+    facing: Facing | None = None
+    count: Annotated[int | None, Field(ge=0, le=100, description="For produce, or for build up to 20: default 1. For stockpile, required")] = None
+    first: Annotated[bool | None, Field(description="For produce: ahead of the rest of the queue")] = None
+    state: (
+        Literal["hold_fire", "return_fire", "fire_at_will", "hold_position", "maneuver", "roam"] | None
+    ) = None
+    enabled: bool | None = None
+
+
+class GiveOrders(ActingParams):
+    """Give orders to your units, up to 100 in a call.
+
+    `done` counts the orders that all their units carry out. `others` lists the rest by their position in the call,
+    the first being 1. `places` has the `[x, z]` of buildings that went elsewhere than you asked, by the same position.
+
+    Fields that each command needs:
+    - move, fight, patrol: `x`, `z`. `fight` moves and attacks what it meets on the way.
+    - attack, dgun: `target_id`, or `x`, `z`
+    - guard, load, capture: `target_id`
+    - repair: `target_id`, or `x`, `z`, `radius`
+    - reclaim: `target_id`, `feature_id`, or `x`, `z`, `radius`
+    - resurrect: `feature_id`, or `x`, `z`, `radius`
+    - unload: `x`, `z`, optional `radius` (default 100)
+    - build: `name`, `x`, `z`, optional `count`, `radius` (default 600) and `facing`. For builders. Each building goes to
+      the nearest legal place within `radius` of `x`, `z`, clear of all that is queued, and an extractor to the nearest
+      free spot, so roughly the right position is enough. All `unit_ids` build it together.
+    - produce: `name`, optional `count`. For factories; added to the end of the queue. `first: true` puts it right
+      behind the unit under construction, for something urgent, and makes it once even if the factory repeats.
+    - stockpile: `count`, how many missiles a silo or an anti-nuke keeps. It builds them by itself, and starts with its
+      limit. 0 builds no more. Each costs metal and energy: get_unit_type has `missile`.
+    - stop: nothing. It drops all orders; a factory clears its queue, and finishes the unit under construction.
+    - wait: nothing to pause, `enabled: false` to carry on. The queue is kept.
+    - self_destruct: nothing. Given again during the countdown, it cancels.
+    - fire_state: `state` of hold_fire, return_fire or fire_at_will
+    - move_state: `state` of hold_position, maneuver or roam
+    - repeat, on_off, cloak: `enabled`
+
+    wait and the states, from fire_state to cloak, apply at once and leave the queue alone.
+
+    A missile silo launches with `attack`, as soon as a missile is ready, and once for each order. The result then has
+    `launch`: how many are `ready`, how far the next one is, and `covered_by`, the enemy anti-nukes you know of that
+    can stop a missile aimed there.
+
+    To chain orders for a unit, such as several buildings, set `queue: true` on all but the first. Queueing an order the
+    unit already has cancels it. Units that have died are left out, and the result lists them in `skipped`; the others
+    carry out the order. `retreating` counts the units of a `group` that are left out because they retreat.
+    """
+
+    orders: Annotated[list[Order], Field(min_length=1, max_length=100)]
+
+
+class Retreat(Params):
+    """A member that is hurt goes to `x`, `z`, waits there for repairs, and then rejoins the group."""
+
+    x: X
+    z: Z
+    below: Annotated[float | None, Field(gt=0, lt=1, description="Health at which it leaves. Default 0.3")] = None
+    until: Annotated[float | None, Field(gt=0, le=1, description="Health at which it rejoins. Default 0.9")] = None
+
+
+class AttackWhenGathered(Params):
+    """The members gather at `x`, `z`. Once `count` are there, they fight their way to the target."""
+
+    count: Annotated[int, Field(ge=1, le=500)]
+    x: X
+    z: Z
+    target_x: X
+    target_z: Z
+    repeat: Annotated[
+        bool | None,
+        Field(description="true: units that join later gather for the next attack. Default: one attack by all"),
+    ] = None
+
+
+class Defend(Params):
+    """The members wait at `x`, `z`, and fight enemies that come within `radius` of it."""
+
+    x: X
+    z: Z
+    radius: Annotated[float, Field(gt=0, le=5000, description="Elmos")]
+    help_radius: Annotated[
+        float | None,
+        Field(gt=0, description="Also go to builders of yours that are attacked this near. The nearest group goes"),
+    ] = None
+
+
+class Scout(Params):
+    """The members look at every part of the area that was out of sight for `every` seconds, then return.
+
+    Leave out `x`, `z` and `radius` for the whole map. What they find comes as enemy_spotted.
+    """
+
+    x: X | None = None
+    z: Z | None = None
+    radius: Radius | None = None
+    every: Annotated[float | None, Field(ge=30, le=3600, description="Default 120")] = None
+
+
+class AvoidGuns(Params):
+    """Ground units and ships stop before the reach of enemy defences you have seen, unless told to fight there."""
+
+    min_range: Annotated[
+        float | None, Field(gt=0, le=2500, description="Ignore guns with less. Default 800: light turrets")
+    ] = None
+
+
+class BalanceEconomy(Params):
+    """Builders add `power` when energy is about to run out, or `build_power` when metal piles up, near `x`, `z`."""
+
+    x: X
+    z: Z
+    radius: Annotated[float, Field(gt=0, le=2000, description="Elmos")]
+    power: Annotated[str | None, Field(description="Such as armsolar")] = None
+    build_power: Annotated[str | None, Field(description="Such as armnanotc")] = None
+    limit: Annotated[int | None, Field(ge=1, le=100, description="Buildings until it ends. Default 10")] = None
+
+
+class Rebuild(Params):
+    """Builders replace these buildings whenever one is destroyed."""
+
+    unit_ids: Annotated[
+        list[int],
+        Field(min_length=1, max_length=200, description="Buildings of yours, added to those the group rebuilds already"),
+    ]
+
+
+class ClaimMetal(Params):
+    """Builders put an extractor on every free metal spot in the area, nearest first."""
+
+    name: Annotated[str, Field(description="Extractor to build, such as armmex")]
+    x: X
+    z: Z
+    radius: Radius
+
+
+class Reclaim(Params):
+    """Builders reclaim the wrecks in the area for metal, as they come."""
+
+    x: X
+    z: Z
+    radius: Radius
+
+
+class SetGroup(ActingParams):
+    """Make or change a named group of your units, and give it standing orders that it follows by itself.
+
+    Use this for whatever should happen faster than you can react, or again and again: each saves you many calls.
+    Everything you leave out stays as it is. A call can do it all: `{"group": "army", "add": [5, 6], "join_from": [9],
+    "retreat": {"x": 500, "z": 600}, "avoid_guns": {}, "attack_when_gathered": {"count": 10, "x": 900, "z": 800,
+    "target_x": 4000, "target_z": 4000, "repeat": true}}`.
+
+    - A unit is in one group at most. `give_orders` takes `group` instead of `unit_ids`.
+    - A group has one standing order of each kind. Giving it again replaces it, except that `rebuild` adds buildings.
+      Only one of attack_when_gathered, defend and scout.
+    - retreat: choose a place with construction turrets or builders, because units repair themselves slowly.
+    - attack_when_gathered: with `join_from` and `repeat`, a factory sends one wave after another.
+    - avoid_guns: a `fight` or `attack` that leads to a place within the gun's reach is an assault, and goes ahead.
+    - balance_economy, rebuild, claim_metal, reclaim: idle builders of the group do this, in this order, so give it
+      builders with nothing else to do. They hold off while armed enemies are near. A building that you or the player
+      removes on purpose is not rebuilt.
+    - balance_economy: choose open ground, away from where factories let units out.
+
+    Direct orders, yours or the player's, go before standing orders. An order to a `group` leaves out the members that are
+    retreating; naming one in `unit_ids` ends its retreat. A unit ordered elsewhere no longer gathers, defends or scouts:
+    `add` it again to have it do so.
+    """
+
+    group: Annotated[str, Field(min_length=1, max_length=40, description="A name you choose, such as army")]
+    add: Annotated[list[int] | None, Field(description="Units to add. They leave the group they were in")] = None
+    remove: list[int] | None = None
+    join_from: Annotated[
+        list[int] | None,
+        Field(description="Factories whose new units join by themselves. Replaces the list; [] ends it"),
+    ] = None
+    join_kind: Annotated[
+        Literal["combat", "builder"] | None, Field(description="Which of their units join. Starts as combat")
+    ] = None
+    retreat: Retreat | None = None
+    attack_when_gathered: AttackWhenGathered | None = None
+    defend: Defend | None = None
+    scout: Scout | None = None
+    avoid_guns: AvoidGuns | None = None
+    balance_economy: BalanceEconomy | None = None
+    rebuild: Rebuild | None = None
+    claim_metal: ClaimMetal | None = None
+    reclaim: Reclaim | None = None
+    cancel: Annotated[list[StandingOrder] | None, Field(description="Standing orders to end")] = None
+    disband: Annotated[bool | None, Field(description="true removes the group and its standing orders")] = None
+
+
+class ListGroups(Params):
+    """Your groups, each with its place, the types and current orders of its units, and how far each standing order is.
+
+    `health` is the mean, from 0 to 1, left out when full.
+    """
+
+    group: Annotated[str | None, Field(description="Only this one, with the IDs of its units")] = None
+
+
+class RunScript(ActingParams):
+    """Have the game run a Lua script for one group, at game speed and without further calls from you.
+
+    Use it for what no standing order does, such as raiding several places in turn or dodging: what you would otherwise do
+    by watching and ordering again and again. It replaces the script that the group had. The answer has the mistakes that
+    show at once, with their line; a later one comes as a script_failed event.
+
+    With `name` alone, it runs a script of the library, which list_scripts shows. With `code`, it runs your own and keeps
+    it in the library under `name`, for this match and later ones. Write it for any map, with places and types in `args`.
+
+    The script has `args` and these functions:
+    - wait(seconds): every loop needs one. wait_for(event, seconds) returns the event, or nil when the time is over:
+      under_attack, unit_destroyed, unit_finished, enemy_spotted or enemy_destroyed, with unit_id, name, x and z.
+    - my_units(): IDs of the group's units that it may command now. Ask again after each wait, because units die.
+    - enemies_near(x, z, radius): those you see, nearest first, each with unit_id, x, z, distance, and name, range (0 when
+      unarmed) and is_building, which are nil for one seen only on radar.
+    - give_orders({command = "move", x = 1, z = 2}): one order or a list, as in the tool give_orders. Without unit_ids, all
+      of my_units() carry it out. Returns a list with `ok` and `error` for each.
+    - get_unit, list_units, list_features, find_build_position, get_path, get_unit_type, get_summary: as the tools, with
+      one table, such as get_unit({unit_id = 5}), which is nil for a unit that is gone or out of sight.
+    - tell(text): sends you a script_message event, up to 5 a minute. Only for what you must act on.
+    - time(): game seconds. Of Lua, there is math, table.insert, remove and sort, string.format, sub, lower, upper and
+      plain find, and the basics, without pcall and require.
+
+    Example: `while #my_units() > 0 do for _, e in ipairs(enemies_near(args.x, args.z, 900)) do if e.range == 0 then
+    give_orders({command = "attack", target_id = e.unit_id}) break end end wait(2) end`
+
+    It sees what you see and commands only its group. Direct orders, yours or the player's, go first: they take a unit
+    from the script until you `add` it to the group again. The group keeps retreat and avoid_guns, and no other standing
+    orders.
+    """
+
+    group: Annotated[str, Field(description="A group of set_group")]
+    name: Annotated[
+        str, Field(min_length=1, max_length=40, pattern=r"^[\w-]+$", description="Such as raid_extractors")
+    ]
+    code: Annotated[str | None, Field(max_length=16000, description="Lua. Leave out to run one of the library")] = None
+    description: Annotated[
+        str | None, Field(max_length=300, description="With code: what it does and which args it takes, for later matches")
+    ] = None
+    args: Annotated[dict[str, Any] | None, Field(description="Values for the script, such as places")] = None
+
+
+class StopScript(Params):
+    """Stop the script of a group. Its units keep the orders they have."""
+
+    group: str
+
+
+class ListScripts(Params):
+    """The scripts you run, and the library of those you can run by name, the best record first.
+
+    In `running`, `units` is how many each may command now, and `problem` why its last failed order failed. In `library`,
+    `record` is from all matches so far. `may_write` is false when the player lets you run only these.
+    """
+
+    name: Annotated[str | None, Field(description="Only this one of the library, with its code")] = None
+
+
+class SetUpdates(Params):
+    """Change when you get an update about the game. Returns the settings now in force."""
+
+    interval_seconds: Annotated[
+        float | None, Field(ge=5, le=600, description="Game seconds between scheduled updates. Starts at 60")
+    ] = None
+    min_gap_seconds: Annotated[
+        float | None, Field(ge=1, le=120, description="Least seconds between two updates. Starts at 20")
+    ] = None
+    wake_on: Annotated[
+        list[EventName] | None,
+        Field(
+            description="Events that send an update at once; the others wait for the next one. Replaces the list, "
+            "which starts as game_start, game_over, under_attack, unit_idle, unit_destroyed, factory_blocked, "
+            "standing_order_ended, group_empty, and the script, missile and nuke events"
+        ),
+    ] = None
+
+
+class SetGameSpeed(Params):
+    """Pause or resume the game, or change its speed. Slow it down when it moves faster than you can answer.
+
+    It works while you are the only LLM with a team, and either play the player's own team or the player only watches.
+    Otherwise the speed is the player's to change, so ask them. A paused game sends no updates.
+    """
+
+    speed: Annotated[float | None, Field(ge=0.1, le=20, description="1 is normal")] = None
+    paused: bool | None = None
+
+
+class JoinWithCode(Params):
+    """Take the team that has this code, from the lobby or the match. The player gives you the code.
+
+    You leave the team you had. First tell the user what came of it, as `tell_user` in the result says.
+    Then follow the `instructions` there.
+    """
+
+    code: Annotated[Code, Field(description="Four digits, such as 4827")]
+
+
+class WaitForUpdate(Params):
+    """Wait for the next update about the game, and return it.
+
+    Returns at once if something happened since you last called. The first update has the `summary` that get_summary
+    gives. Later ones have `changes`: what differs from the update before, with the new number of each type of unit that
+    changed. `expense` is only given when it is less than `pull`. `events` in one area are merged, with the place and
+    time of the first. An update has a `seat` when your team has changed. Unless your `instructions` say
+    otherwise, call this whenever you have nothing left to do, until a game_over event. If it times out, `problem` says why you cannot play, if you cannot.
+
+    An under_attack or unit_destroyed event names the `attackers` that you can identify. A factory_blocked event means
+    that `blocked_by`, a new unit, cannot leave the factory: move it, or reclaim the building in its way.
+    missile_ready, missile_launched and missile_result are about your own nukes and other missiles. A result is `landed`,
+    with what you saw it destroy, or `intercepted`: an anti-nuke covers that target, so do not just send another.
+    enemy_nuke_launched does not say where the nuke goes.
+    """
+
+    timeout_seconds: Annotated[
+        float | None,
+        Field(gt=0, description=f"Return without an update after this many real seconds, at most {MAX_WAIT_SECONDS}. "
+              "Mostly best left out"),
+    ] = None
+
+
+QUERIES: dict[str, type[Params]] = {
+    "get_summary": GetSummary,
+    "get_guide": GetGuide,
+    "get_map": GetMap,
+    "get_overview": GetOverview,
+    "get_path": GetPath,
+    "list_teams": ListTeams,
+    "list_units": ListUnits,
+    "get_unit": GetUnit,
+    "get_unit_type": GetUnitType,
+    "list_build_options": ListBuildOptions,
+    "find_build_position": FindBuildPosition,
+    "list_features": ListFeatures,
+    "list_groups": ListGroups,
+    "list_scripts": ListScripts,
+}
+ORDERS: dict[str, type[Params]] = {
+    "give_orders": GiveOrders,
+    "set_group": SetGroup,
+    "run_script": RunScript,
+    "stop_script": StopScript,
+    "set_updates": SetUpdates,
+    "set_game_speed": SetGameSpeed,
+}
+METHODS = QUERIES | ORDERS
+WAIT_FOR_UPDATE = "wait_for_update"
+JOIN = "join"
+
+
+def shorten_schema(schema: Any) -> Any:
+    """Without what only repeats the parameters' names or says that an optional one may be null.
+
+    The LLM reads the tools again at every step.
+    """
+    if isinstance(schema, list):
+        return [shorten_schema(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    short = {}
+    for key, value in schema.items():
+        # Parameters may have the names of keywords, such as `name`.
+        if key in ("properties", "$defs"):
+            short[key] = {name: shorten_schema(item) for name, item in value.items()}
+        elif key == "anyOf" and {"type": "null"} in value and len(value) == 2:
+            short |= shorten_schema(next(item for item in value if item != {"type": "null"}))
+        elif key != "title" and not (key == "default" and value is None):
+            short[key] = shorten_schema(value)
+    return short
+
+
+def describe(name: str, params: type[Params]) -> Tool:
+    schema = shorten_schema(params.model_json_schema())
+    # The tool carries the docstring already.
+    schema.pop("description", None)
+    return Tool(
+        name=name,
+        description=inspect.getdoc(params),
+        input_schema=schema,
+        annotations=ToolAnnotations(
+            read_only_hint=name not in ORDERS, destructive_hint=name == "give_orders", open_world_hint=False
+        ),
+    )
+

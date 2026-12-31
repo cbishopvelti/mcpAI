@@ -1,0 +1,534 @@
+-- The methods that command units. Every order is checked here, because the engine drops a bad one without a word.
+-- Runs in the gadget's unsynced half, as the team that gives the orders.
+
+local BuildPlaces = require("modules/mcp_bridge/build_places")
+local BuildSites = require("modules/mcp_bridge/build_sites")
+local Missiles = require("modules/mcp_bridge/missiles")
+local OrderMessage = require("modules/mcp_bridge/order_message")
+
+local MAX_ORDERS = 100
+local MAX_PRODUCE = 100
+local MAX_BUILD = 20
+local MAX_BUILD_RADIUS = 2000
+local DEFAULT_BUILD_RADIUS = 600
+local DEFAULT_UNLOAD_RADIUS = 100
+
+-- What the engine adds to a factory queue for each modifier
+local PRODUCE_STEPS = {
+	{ count = 100, options = { "shift", "ctrl" } },
+	{ count = 20, options = { "ctrl" } },
+	{ count = 5, options = { "shift" } },
+	{ count = 1, options = {} },
+}
+
+local FIRE_STATES = { hold_fire = 0, return_fire = 1, fire_at_will = 2 }
+local MOVE_STATES = { hold_position = 0, maneuver = 1, roam = 2 }
+
+local buildableByDefID = {} ---@type table<UnitDefID, table<UnitDefID, boolean>>
+local isFactoryByDefID = {} ---@type table<UnitDefID, boolean>
+for unitDefID, unitDef in pairs(UnitDefs) do
+	local buildOptions = unitDef.buildOptions
+	if buildOptions and #buildOptions > 0 then
+		local buildable = {}
+		for i = 1, #buildOptions do
+			buildable[buildOptions[i]] = true
+		end
+		buildableByDefID[unitDefID] = buildable
+	end
+	isFactoryByDefID[unitDefID] = unitDef.isFactory or nil
+end
+
+---@param value any
+---@return boolean
+local function isInteger(value)
+	return type(value) == "number" and value % 1 == 0
+end
+
+---@return number[]? position
+---@return string? err
+local function readPosition(order)
+	local x, z = order.x, order.z
+	if type(x) ~= "number" or type(z) ~= "number" then
+		return nil, "x and z must be numbers"
+	end
+	if x < 0 or z < 0 or x > Game.mapSizeX or z > Game.mapSizeZ then
+		return nil, string.format("Position is off the map, which is %d by %d", Game.mapSizeX, Game.mapSizeZ)
+	end
+	return { x, Spring.GetGroundHeight(x, z), z }
+end
+
+---@return number[]? area
+---@return string? err
+local function readArea(order, defaultRadius)
+	local area, err = readPosition(order)
+	if not area then
+		return nil, err
+	end
+	local radius = order.radius or defaultRadius
+	if type(radius) ~= "number" or radius <= 0 then
+		return nil, "radius must be a positive number"
+	end
+	area[4] = radius
+	return area
+end
+
+---@return UnitID[]? params
+---@return string? err
+local function readTarget(order)
+	local targetID = order.target_id
+	if not isInteger(targetID) then
+		return nil, "target_id must be a unit ID"
+	end
+	if not Spring.GetUnitPosition(targetID) then
+		return nil,
+			string.format("Target %d is not visible or does not exist. An attack can take x and z instead", targetID)
+	end
+	return { targetID }
+end
+
+---@return integer[]? params
+---@return string? err
+local function readFeature(order)
+	local featureID = order.feature_id
+	if not isInteger(featureID) then
+		return nil, "feature_id must be a feature ID"
+	end
+	if not Spring.GetFeaturePosition(featureID) then
+		return nil, string.format("Feature %d is not visible or does not exist", featureID)
+	end
+	-- commands number features after the units
+	return { featureID + Game.maxUnits }
+end
+
+local function readEnemyTarget(order)
+	local params, err = readTarget(order)
+	if params and Spring.IsUnitAllied(params[1]) then
+		return nil, string.format("Target %d is on your side", params[1])
+	end
+	return params, err
+end
+
+---@param order table
+---@param unitIDs UnitID[]
+---@return number[]? params
+---@return string? err
+local function readManualTarget(order, unitIDs)
+	for _, unitID in ipairs(unitIDs) do
+		local unitDef = UnitDefs[Spring.GetUnitDefID(unitID)]
+		if unitDef.canManualFire then
+			if order.target_id ~= nil then
+				return readEnemyTarget(order)
+			end
+			return readPosition(order)
+		end
+	end
+	return nil, "None of these units has a weapon for dgun. A missile silo launches with attack"
+end
+
+---@param order table
+---@param unitIDs UnitID[]
+---@return number[]? params
+---@return string? err
+local function readStockpile(order, unitIDs)
+	local count = order.count
+	if not isInteger(count) or count < 0 then
+		return nil, "count must be a whole number from 0, how many missiles to keep"
+	end
+	for _, unitID in ipairs(unitIDs) do
+		local unitDefID = Spring.GetUnitDefID(unitID)
+		local missile = Missiles.Get(unitDefID)
+		if not missile then
+			return nil, string.format("Unit %d (%s) keeps no missiles", unitID, UnitDefs[unitDefID].name)
+		elseif count > missile.limit then
+			return nil, string.format("%s keeps at most %d missiles", UnitDefs[unitDefID].name, missile.limit)
+		end
+	end
+	return { count }
+end
+
+local function readFlag(order)
+	if type(order.enabled) ~= "boolean" then
+		return nil, "enabled must be true or false"
+	end
+	return { order.enabled and 1 or 0 }
+end
+
+-- The engine's command toggles, so the synced half gives it only to units that are not in this state yet.
+local function readWait(order)
+	if order.enabled == nil then
+		return { 1 }
+	end
+	return readFlag(order)
+end
+
+---@param states table<string, integer>
+local function stateReader(states)
+	local names = {}
+	for name in pairs(states) do
+		names[#names + 1] = name
+	end
+	table.sort(names)
+	local err = "state must be one of: " .. table.concat(names, ", ")
+	return function(order)
+		local state = states[order.state]
+		if not state then
+			return nil, err
+		end
+		return { state }
+	end
+end
+
+local function noParams()
+	return {}
+end
+
+---@param byField table<string, fun(order: table): number[]?, string?> keyed by the field that selects the reader
+---@param otherwise fun(order: table): number[]?, string?
+local function firstGiven(byField, otherwise)
+	return function(order)
+		for field, reader in pairs(byField) do
+			if order[field] ~= nil then
+				return reader(order)
+			end
+		end
+		return otherwise(order)
+	end
+end
+
+---@class McpCommand
+---@field id CMD
+---@field read fun(order: table, unitIDs: UnitID[]): number[]?, string?
+---@field isState boolean? applies at once and leaves the queue alone
+
+---@type table<string, McpCommand>
+local COMMANDS = {
+	move = { id = CMD.MOVE, read = readPosition },
+	fight = { id = CMD.FIGHT, read = readPosition },
+	patrol = { id = CMD.PATROL, read = readPosition },
+	attack = { id = CMD.ATTACK, read = firstGiven({ target_id = readEnemyTarget }, readPosition) },
+	dgun = { id = CMD.MANUALFIRE, read = readManualTarget },
+	stockpile = { id = CMD.STOCKPILE, read = readStockpile, isState = true },
+	guard = { id = CMD.GUARD, read = readTarget },
+	load = { id = CMD.LOAD_UNITS, read = readTarget },
+	unload = {
+		id = CMD.UNLOAD_UNITS,
+		read = function(order)
+			return readArea(order, DEFAULT_UNLOAD_RADIUS)
+		end,
+	},
+	capture = { id = CMD.CAPTURE, read = readEnemyTarget },
+	repair = { id = CMD.REPAIR, read = firstGiven({ target_id = readTarget }, readArea) },
+	reclaim = { id = CMD.RECLAIM, read = firstGiven({ target_id = readTarget, feature_id = readFeature }, readArea) },
+	resurrect = { id = CMD.RESURRECT, read = firstGiven({ feature_id = readFeature }, readArea) },
+	wait = { id = CMD.WAIT, read = readWait, isState = true },
+	self_destruct = { id = CMD.SELFD, read = noParams },
+	fire_state = { id = CMD.FIRE_STATE, read = stateReader(FIRE_STATES), isState = true },
+	move_state = { id = CMD.MOVE_STATE, read = stateReader(MOVE_STATES), isState = true },
+	["repeat"] = { id = CMD.REPEAT, read = readFlag, isState = true },
+	on_off = { id = CMD.ONOFF, read = readFlag, isState = true },
+	cloak = { id = GameCMD.WANT_CLOAK, read = readFlag, isState = true },
+}
+
+---@param teamID TeamID
+---@param unitIDs UnitID[]
+---@param commandID integer
+---@param params number[]
+---@param options string[]
+local function send(teamID, unitIDs, commandID, params, options)
+	Spring.SendLuaRulesMsg(OrderMessage.Encode({
+		teamID = teamID,
+		unitIDs = unitIDs,
+		commandID = commandID,
+		params = params,
+		options = options,
+	}))
+end
+
+---@param unitIDs UnitID[]
+---@return UnitID[] factories
+---@return UnitID[] others
+local function splitFactories(unitIDs)
+	local factories, others = {}, {}
+	for _, unitID in ipairs(unitIDs) do
+		local list = isFactoryByDefID[Spring.GetUnitDefID(unitID)] and factories or others
+		list[#list + 1] = unitID
+	end
+	return factories, others
+end
+
+---Units die while the client thinks, so the others carry out the order without them.
+---@return UnitID[]? living
+---@return UnitID[]|string skippedOrErr the units that are dead or not the team's, or why the order is bad
+local function readUnits(teamID, order)
+	local unitIDs = order.unit_ids
+	if type(unitIDs) ~= "table" or #unitIDs == 0 then
+		return nil, "unit_ids must be a list of at least one unit ID"
+	end
+	local living, skipped = {}, {}
+	for i = 1, #unitIDs do
+		local unitID = unitIDs[i]
+		if not isInteger(unitID) then
+			return nil, "unit_ids must hold unit IDs"
+		end
+		local isLiving = Spring.GetUnitTeam(unitID) == teamID and not Spring.GetUnitIsDead(unitID)
+		local list = isLiving and living or skipped
+		list[#list + 1] = unitID
+	end
+	if #living == 0 then
+		return nil, "None of these is one of your living units: " .. table.concat(skipped, ", ")
+	end
+	return living, skipped
+end
+
+---@return UnitDefID? unitDefID
+---@return UnitID[]|string makersOrErr the units able to make it, or why there are none
+local function readMakers(order, unitIDs, wantFactory)
+	local unitDef = type(order.name) == "string" and UnitDefNames[order.name]
+	if not unitDef then
+		return nil, "Unknown unit type: " .. tostring(order.name)
+	end
+	local makers = {}
+	for i = 1, #unitIDs do
+		local makerDefID = Spring.GetUnitDefID(unitIDs[i])
+		local buildable = buildableByDefID[makerDefID]
+		if buildable and buildable[unitDef.id] and (isFactoryByDefID[makerDefID] or false) == wantFactory then
+			makers[#makers + 1] = unitIDs[i]
+		end
+	end
+	if #makers == 0 then
+		return nil, string.format("None of these units can %s %s", wantFactory and "produce" or "build", order.name)
+	end
+	return unitDef.id, makers
+end
+
+---Puts each building on the nearest legal place, because the LLM cannot see what is in the way.
+---@return integer? unitCount
+---@return string? err
+---@return { places: integer[][] }? details where the buildings go
+local function giveBuild(teamID, order, unitIDs)
+	local unitDefID, makers = readMakers(order, unitIDs, false)
+	if not unitDefID then
+		return nil, makers --[[@as string]]
+	end
+	local area, err = readArea(order, DEFAULT_BUILD_RADIUS)
+	if not area then
+		return nil, err --[[@as string]]
+	end
+	local facing, count = order.facing or 0, order.count or 1
+	if not isInteger(facing) or facing < 0 or facing > 3 then
+		return nil, "facing must be 0, 1, 2 or 3"
+	elseif not isInteger(count) or count < 1 or count > MAX_BUILD then
+		return nil, "count must be a whole number from 1 to " .. MAX_BUILD
+	end
+	local around = { x = area[1], z = area[3], radius = math.min(area[4], MAX_BUILD_RADIUS) }
+
+	local places = {}
+	for i = 1, count do
+		local isReplacing = i == 1 and not order.queue
+		local position, placeErr = BuildPlaces.Find(teamID, unitDefID, around, facing, isReplacing and makers or nil)
+		if not position then
+			if i == 1 then
+				return nil, placeErr --[[@as string]]
+			end
+			break
+		end
+		if isReplacing then
+			BuildSites.Forget(makers)
+		end
+		local x, z = position.x, position.z
+		BuildSites.Remember(makers, { defID = unitDefID, x = x, z = z, facing = facing })
+		local params = { x, Spring.GetGroundHeight(x, z), z, facing }
+		send(teamID, makers, -unitDefID, params, isReplacing and {} or { "shift" })
+		places[i] = { x, z }
+	end
+	return #makers, nil, { places = places }
+end
+
+---@param isWaiting boolean
+local function sendWait(teamID, unitIDs, isWaiting)
+	send(teamID, unitIDs, CMD.WAIT, { isWaiting and 1 or 0 }, {})
+end
+
+---Puts units in a factory's queue, right behind the one under construction. They are made once, even on repeat.
+---@param teamID TeamID
+---@param factoryID UnitID
+---@param unitDefID UnitDefID
+---@param count integer
+local function produceFirst(teamID, factoryID, unitDefID, count)
+	local queue = Spring.GetFactoryCommands(factoryID, 1) or {}
+	local isWaiting = queue[1] ~= nil and queue[1].id == CMD.WAIT
+	-- a factory that waits would drop the unit under construction
+	if isWaiting then
+		sendWait(teamID, { factoryID }, false)
+	end
+	local params = { Spring.GetUnitIsBuilding(factoryID) and 1 or 0, -unitDefID, CMD.OPT_ALT + CMD.OPT_INTERNAL }
+	for _ = 1, count do
+		-- ctrl selects the queue of what the factory builds, and not the one that its new units get
+		send(teamID, { factoryID }, CMD.INSERT, params, { "alt", "ctrl" })
+	end
+	if isWaiting then
+		sendWait(teamID, { factoryID }, true)
+	end
+end
+
+---@return integer? unitCount
+---@return string? err
+local function giveProduce(teamID, order, unitIDs)
+	local unitDefID, makers = readMakers(order, unitIDs, true)
+	if not unitDefID then
+		return nil, makers --[[@as string]]
+	end
+	local remaining = order.count or 1
+	if not isInteger(remaining) or remaining < 1 or remaining > MAX_PRODUCE then
+		return nil, "count must be a whole number from 1 to " .. MAX_PRODUCE
+	end
+	if order.first then
+		for _, factoryID in ipairs(makers) do
+			produceFirst(teamID, factoryID, unitDefID, remaining)
+		end
+		return #makers
+	end
+	for _, step in ipairs(PRODUCE_STEPS) do
+		while remaining >= step.count do
+			send(teamID, makers, -unitDefID, {}, step.options)
+			remaining = remaining - step.count
+		end
+	end
+	return #makers
+end
+
+---@return integer unitCount
+local function giveStop(teamID, unitIDs)
+	BuildSites.Forget(unitIDs)
+	local factories, others = splitFactories(unitIDs)
+	if factories[1] then
+		-- the engine's stop leaves a factory's queue as it is, and a factory that waits goes on waiting
+		sendWait(teamID, factories, false)
+		send(teamID, factories, GameCMD.STOP_PRODUCTION, {}, {})
+	end
+	if others[1] then
+		send(teamID, others, CMD.STOP, {}, {})
+	end
+	return #unitIDs
+end
+
+---What the client should know when it launches a missile, because the engine only holds the order until one is ready.
+---@param teamID TeamID
+---@param order table
+---@param unitIDs UnitID[]
+---@param params number[]
+---@return table? launch nil when none of the units launches a missile with this order
+local function describeLaunch(teamID, order, unitIDs, params)
+	local ready, progress, isNuke = nil, nil, false
+	for _, unitID in ipairs(unitIDs) do
+		local missile = Missiles.Get(Spring.GetUnitDefID(unitID))
+		if missile and missile.launchWith == order.command then
+			local state = Missiles.GetState(unitID) or { ready = 0 }
+			ready = (ready or 0) + state.ready
+			progress = math.max(progress or 0, state.progress or 0)
+			isNuke = isNuke or missile.isNuke
+		end
+	end
+	if not ready then
+		return nil
+	end
+	local x, z = params[1], params[3]
+	if not z then
+		x, _, z = Spring.GetUnitPosition(params[1])
+	end
+	return {
+		ready = ready,
+		next_progress = ready == 0 and progress or nil,
+		covered_by = isNuke and x and Missiles.FindCover(teamID, x, z) or nil,
+	}
+end
+
+---@return integer? unitCount
+---@return string? err
+---@return { launch: table?, places: integer[][]? }? details
+local function giveToUnits(teamID, order, unitIDs)
+	if order.command == "stop" then
+		return giveStop(teamID, unitIDs)
+	elseif order.command == "build" then
+		return giveBuild(teamID, order, unitIDs)
+	elseif order.command == "produce" then
+		return giveProduce(teamID, order, unitIDs)
+	end
+
+	local command = COMMANDS[order.command]
+	if not command then
+		return nil, "Unknown command: " .. tostring(order.command)
+	end
+	local params, paramsErr = command.read(order, unitIDs)
+	if not params then
+		return nil, paramsErr
+	end
+	local options = (order.queue and not command.isState) and { "shift" } or {}
+	if not order.queue and not command.isState then
+		BuildSites.Forget(unitIDs)
+	end
+	send(teamID, unitIDs, command.id, params, options)
+	return #unitIDs, nil, { launch = describeLaunch(teamID, order, unitIDs, params) }
+end
+
+---@param teamID TeamID
+---@param order any
+---@param groups McpGroups
+---@return table result
+local function giveOrder(teamID, order, groups)
+	if type(order) ~= "table" then
+		return { ok = false, error = "An order must be an object" }
+	end
+	local unitIDs, skipped, retreating
+	if order.group ~= nil then
+		if order.unit_ids ~= nil then
+			return { ok = false, error = "Give group or unit_ids, not both" }
+		end
+		unitIDs, retreating = groups:getOrderable(order.group)
+		if not unitIDs then
+			return { ok = false, error = retreating }
+		end
+	else
+		unitIDs, skipped = readUnits(teamID, order)
+		if not unitIDs then
+			return { ok = false, error = skipped }
+		end
+	end
+	local unitCount, err, details = giveToUnits(teamID, order, unitIDs)
+	if unitCount and not (COMMANDS[order.command] or {}).isState then
+		groups:onDirectOrder(unitIDs, false)
+	end
+	return {
+		ok = unitCount ~= nil,
+		units = unitCount,
+		error = err,
+		launch = details and details.launch,
+		places = details and details.places,
+		skipped = skipped and skipped[1] and skipped or nil,
+		retreating = retreating and retreating > 0 and retreating or nil,
+	}
+end
+
+local Orders = {}
+
+---@param teamID TeamID
+---@param params table
+---@param groups McpGroups
+---@return table? result
+---@return string? err
+function Orders.give_orders(teamID, params, groups)
+	local orders = params.orders
+	if type(orders) ~= "table" or #orders == 0 or #orders > MAX_ORDERS then
+		return nil, "orders must be a list of 1 to " .. MAX_ORDERS .. " orders"
+	end
+	if Spring.GetGameFrame() <= 0 then
+		return nil, "The game has not started"
+	end
+	local results = {}
+	for i = 1, #orders do
+		results[i] = giveOrder(teamID, orders[i], groups)
+	end
+	return { results = results }
+end
+
+return Orders
