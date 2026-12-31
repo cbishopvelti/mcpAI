@@ -6,3 +6,7 @@ comes from the
 [methods](../tools/index.md), which have the same names and parameters as the tools.
 
 {{ section modules/mcp_bridge/README.md # Protocol, version 2 }}
+
+## Saved games
+
+{{ section modules/mcp_bridge/README.md # Saved games }}

@@ -11,7 +11,15 @@ from pathlib import Path
 from typing import Any
 
 from bar_mcp.chats import Join, Leave
-from bar_mcp.tools import JOIN, METHODS, ORDERS, WAIT_FOR_UPDATE, JoinWithCode, WaitForUpdate, describe
+from bar_mcp.tools import (
+    JOIN,
+    METHODS,
+    ORDERS,
+    WAIT_FOR_UPDATE,
+    JoinWithCode,
+    WaitForUpdate,
+    describe,
+)
 from mkdocs.exceptions import PluginError
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -155,7 +163,7 @@ def fill_section(argument: str) -> str:
     text = fix_links(take_section((ROOT / path).read_text(encoding="utf-8"), heading), path)
     levels = [len(level) for level in re.findall(r"(?m)^(#+) ", text)]
     shift = min(levels, default=2) - 2
-    return re.sub(r"(?m)^#{%d}(#+ )" % shift, r"\1", text) if shift > 0 else text
+    return re.sub(rf"(?m)^#{{{shift}}}(#+ )", r"\1", text) if shift > 0 else text
 
 
 def fill_table(argument: str) -> str:

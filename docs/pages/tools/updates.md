@@ -66,6 +66,7 @@ that changes.
 | `instructions` | How [you want it to behave](../play/instructions.md) |
 | `lobby` | The match has not started. This has the place that you gave it, and the others |
 | `tell_user` | What it should tell you first, because you cannot see in the chat that it is connected |
+| `loaded` | The match comes from a [saved game](../play/saves.md), and from which second it goes on |
 | `problem` | It has no team, and why |
 
 ## `wait_for_update`

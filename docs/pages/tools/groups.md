@@ -88,4 +88,4 @@ Each group has:
 - Builders stay away from a site while armed enemies reach it.
 - A building that you or the AI remove on purpose is not rebuilt.
 
-Groups last until the AI leaves its team. They are [not in saved games](../play/saves.md).
+Groups last until the AI leaves its team, and come back with a [saved game](../play/saves.md).

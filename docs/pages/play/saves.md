@@ -2,19 +2,25 @@
 
 ## Saved games
 
-You can save a match with AIs, leave, and load it later from **Load Game** in the lobby. After loading, a chat that is still
-open gets its team back by itself. If you restarted the client in between, tell the chat to join again with the same code. The
-[panel](panel.md) in the match shows the code. The codes that the lobby shows are for new matches.
+You can save a match with AIs, leave, and load it later from **Load Game** in the lobby. The AI goes on where it was:
 
-| Comes back | Is lost |
-| --- | --- |
-| Units, buildings and their queued orders | Groups and standing orders |
-| Who plays which team, and the codes | Scripts that were running |
-| The instructions of each AI | Enemy buildings seen earlier and out of sight now |
-| | The choice of when updates come |
+- A chat that is still open gets its team back by itself once the game has loaded, and is told that you loaded it.
+- If you restarted the client in between, tell the chat to join again with the same code. The [panel](panel.md) in the match
+  shows it. The codes that the lobby shows are for new matches.
 
-The AI is not told of what is lost. So after loading, write: *"I loaded a saved game. Your groups, standing orders and
-scripts are gone, so set them up again."*
+What comes back:
+
+- units, buildings and their queued orders
+- who plays which team, with the codes and the instructions
+- groups and standing orders
+- scripts, which begin again from their start
+- the enemy buildings that the team saw earlier
+- the choice of when updates come
+
+The last four are saved every 10 seconds and whenever the AI changes them, so they may be a few seconds behind.
+
+A game that was saved with an add-on from before 31 December 2026 has no groups, standing orders or scripts in it. Tell the
+chat to set them up again.
 
 ## Replays
 
