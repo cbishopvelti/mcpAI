@@ -16,6 +16,12 @@ function GameFacts.IsEconomy(unitDef)
 	return ECONOMY_GROUPS[unitDef.customParams.unitgroup] or false
 end
 
+---@param unitDef UnitDef
+---@return boolean
+function GameFacts.IsCommander(unitDef)
+	return unitDef.customParams.iscommander ~= nil
+end
+
 ---Whether the unit only looks like a builder: aircraft repair on it.
 ---@param unitDef UnitDef
 ---@return boolean

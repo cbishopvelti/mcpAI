@@ -23,6 +23,7 @@ EventName = Literal[
     "unit_idle",
     "factory_blocked",
     "under_attack",
+    "commander_threatened",
     "enemy_spotted",
     "enemy_destroyed",
     "resource_low",
@@ -82,7 +83,9 @@ class GetSummary(Params):
     """The state of your team: resources, unit counts by name, idle builders and factories, visible enemies.
 
     `metal` and `energy` have `income`, `expense` and `pull` per second; `pull` over `income` with little in
-    `current` means construction is stalling.
+    `current` means construction is stalling. `enemy_groups` has the 8 strongest armies in sight or on radar: `units`,
+    `metal`, what those you know cost, and `heading` and `speed` (elmos per second) of one that moves. `unknown` is a
+    moving dot on radar.
     """
 
 
@@ -255,7 +258,7 @@ class GiveOrders(ActingParams):
     Fields that each command needs:
     - move, fight, patrol: `x`, `z`. `fight` moves and attacks what it meets on the way.
     - attack, dgun: `target_id`, or `x`, `z`
-    - guard, load, capture: `target_id`
+    - guard, load, capture: `target_id`. Construction turrets need no guard: they help build and repair what is in reach.
     - repair: `target_id`, or `x`, `z`, `radius`
     - reclaim: `target_id`, `feature_id`, or `x`, `z`, `radius`
     - resurrect: `feature_id`, or `x`, `z`, `radius`
@@ -450,7 +453,7 @@ class RunScript(ActingParams):
 
     The script has `args` and these functions:
     - wait(seconds): every loop needs one. wait_for(event, seconds) returns the event, or nil when the time is over:
-      under_attack, unit_destroyed, unit_finished, enemy_spotted or enemy_destroyed, with unit_id, name, x and z.
+      under_attack, commander_threatened, unit_destroyed, unit_finished, enemy_spotted or enemy_destroyed, with unit_id, name, x and z.
     - my_units(): IDs of the group's units that it may command now. Ask again after each wait, because units die.
     - enemies_near(x, z, radius): those you see, nearest first, each with unit_id, x, z, distance, and name, range (0 when
       unarmed) and is_building, which are nil for one seen only on radar.
@@ -515,13 +518,13 @@ class SetUpdates(Params):
         float | None, Field(ge=5, le=600, description="Game seconds between scheduled updates. Starts at 60")
     ] = None
     min_gap_seconds: Annotated[
-        float | None, Field(ge=1, le=120, description="Least seconds between two updates. Starts at 20. A new fight, the start of the match, a new idle factory and nukes do not wait for it")
+        float | None, Field(ge=1, le=120, description="Least seconds between two updates. Starts at 20. A new fight, a threatened commander, the start of the match, a new idle factory and nukes do not wait for it")
     ] = None
     wake_on: Annotated[
         list[EventName] | None,
         Field(
             description="Events that send an update at once; the others wait for the next one. Replaces the list, "
-            "which starts as game_start, game_over, under_attack, unit_idle, unit_destroyed, factory_blocked, "
+            "which starts as game_start, game_over, under_attack, commander_threatened, unit_idle, unit_destroyed, factory_blocked, "
             "standing_order_ended, group_empty, and the script, missile and nuke events"
         ),
     ] = None
@@ -557,6 +560,8 @@ class WaitForUpdate(Params):
     time of the first. An update has a `seat` when your team has changed. Unless your `instructions` say
     otherwise, call this whenever you have nothing left to do. After a game_over event, do what `next_step` says. If it times out, `problem` says why you cannot play, if you cannot.
 
+    commander_threatened means that `enemies` worth `enemy_metal` can reach your commander within seconds, the nearest at
+    `distance`, or that it is losing health below half. Move it to your defences at once, or bring help.
     An under_attack or unit_destroyed event names the `attackers` that you can identify. A factory_blocked event means
     that `blocked_by`, a new unit, cannot leave the factory: move it, or reclaim the building in its way.
     missile_ready, missile_launched and missile_result are about your own nukes and other missiles. A result is `landed`,

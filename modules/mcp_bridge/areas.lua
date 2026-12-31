@@ -165,7 +165,14 @@ local function describeFeatures(rows, options)
 	return described, isTruncated
 end
 
+---@param rows table[] each with `x` and `z`
+---@return table[][] areas of the size that list_units uses
+local function gatherUnits(rows)
+	return (gather(rows, UNIT_RADIUS, { limit = math.huge, isNearestFirst = false }))
+end
+
 return {
+	Gather = gatherUnits,
 	DescribeArmed = describeArmed,
 	DescribeUnits = describeUnits,
 	DescribeFeatures = describeFeatures,
