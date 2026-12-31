@@ -176,6 +176,8 @@ function overview.GetPath(teamID, unitID, x, z)
 		return nil, ("Unit %d cannot move"):format(unitID)
 	elseif x < 0 or z < 0 or x > Game.mapSizeX or z > Game.mapSizeZ then
 		return nil, "`x` and `z` must be on the map"
+	elseif GG.Disable_RequestPath and not unitDef.canFly then
+		return nil, "This game has path finding switched off on this version of the engine. Units still find their way"
 	end
 	local from = { Spring.GetUnitPosition(unitID) }
 	local points = findPath(unitDef, from, { x, Spring.GetGroundHeight(x, z), z })

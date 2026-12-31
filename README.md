@@ -1,7 +1,7 @@
 # MCP AI for Beyond All Reason
 
-Lets AIs such as Claude play [Beyond All Reason](https://www.beyondallreason.info/) over
-[MCP](https://modelcontextprotocol.io/). Each chat commands a team of its own, or helps you with yours.
+Lets AIs such as Claude play [Beyond All Reason](https://www.beyondallreason.info/) and
+[Zero-K](https://zero-k.info/) over [MCP](https://modelcontextprotocol.io/). Each chat commands a team of its own, or helps you with yours.
 
 **[Read the docs](https://cbishopvelti.github.io/mcpAI/)**: how to install and play, every tool, and how it works.
 
@@ -28,6 +28,8 @@ You need the game, [uv](https://docs.astral.sh/uv/) and an MCP client such as Cl
 
 The [server's README](server/README.md) says how to connect chats, and what to do when an AI does not play.
 
+For Zero-K, do the same in the Zero-K data folder, and in step 3 name that folder after `--install-lobby`. See [Zero-K](#zero-k).
+
 To update, close the lobby, pull, and do step 3 again. Then restart the MCP client.
 
 ### If you used it from a fork of the game
@@ -48,7 +50,24 @@ This repository is an archive for the engine, a mutator: when a start script has
 its `[GAME]` section, the engine puts these files on top of those of the game. The lobby add-on writes that line for every
 skirmish and scenario, and never for a match with other people. It replaces no file of the game.
 
+The repository can also be packed as an archive in the `games` folder of the engine, so that it comes with the engine. When
+both are there, the engine uses the one in the data folder.
+
 Replays and saved games name the mutator too, so they need this repository to play.
+
+## Zero-K
+
+Both games run on the Recoil engine, so the bridge, the server, the lobby add-on, the tools and the codes are the same. Zero-K has its own
+strategy guide, and the files in `modules/mcp_bridge/zero_k` hold what differs. Zero-K finds the bridge through the small
+files in `LuaRules/Gadgets` and `LuaUI/Widgets`, which do nothing in Beyond All Reason.
+
+What is different for the player:
+
+- There is no "AI players" panel in the match. Choose who plays what in the lobby. There is no warning for a chat that has
+  stopped either, and the switch for new scripts is out of reach.
+- The lobby add-on turns on the mod option `luapathrequest`, which `get_path` needs.
+- The name of the server in your MCP client stays `beyond-all-reason`, so one entry serves both games. Its path leads to one copy
+  of this repository, and that is enough: only one of the games can run at a time.
 
 ## What it needs from the game
 

@@ -1,6 +1,6 @@
 # BAR MCP server
 
-Lets LLMs play in a Beyond All Reason match, each with its own team. It is the server half of the
+Lets LLMs play in a match of Beyond All Reason or Zero-K, each with its own team. It is the server half of the
 [MCP bridge](../modules/mcp_bridge/README.md), which describes the game half and the protocol between them.
 
 ## Setup
@@ -104,7 +104,7 @@ A session is told as soon as it gets a team, and when you move it or remove it. 
 
 ### When an AI does not play
 
-The "AI players" panel in the match plays a sound and shows a warning when no chat has joined for an AI over MCP, when the
+In Beyond All Reason, the "AI players" panel in the match plays a sound and shows a warning when no chat has joined for an AI over MCP, when the
 chat has not reacted since the match started, and when it has stopped for a minute and a half. It says what to write in
 the chat. A chat that has ended its turn stays connected, but only you can wake it.
 

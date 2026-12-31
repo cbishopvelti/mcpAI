@@ -13,7 +13,7 @@ local ClaimMetal = {} ---@type McpStandingOrder
 function ClaimMetal.read(params)
 	local unitDef = type(params.name) == "string" and UnitDefNames[params.name]
 	if not unitDef or not Troops.GetDefType(unitDef.id).extractsMetal then
-		return nil, "name must be a metal extractor, such as armmex"
+		return nil, "name must be a metal extractor"
 	end
 	local x, z = Troops.ReadPoint(params)
 	if not x then

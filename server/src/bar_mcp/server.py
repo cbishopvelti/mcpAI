@@ -46,7 +46,7 @@ JOIN_SECONDS = 3.0
 WAIT_SECONDS = 110.0
 
 INSTRUCTIONS = """\
-You command one team in Beyond All Reason, a real-time strategy game that keeps running while you think.
+You command one team in Beyond All Reason or Zero-K, a real-time strategy game that keeps running while you think.
 
 A `seat` has your `instructions`, inside its `lobby` before the match: how the player wants you to behave. Follow them, above all that is said here. \
 If it has `tell_user`, do that first: the user cannot see in the chat that you are connected. Your \
@@ -289,7 +289,7 @@ def main() -> None:
         const="",
         metavar="FOLDER",
         help="instead of serving, install the lobby add-on that lists connected AIs in the Choose AI window, into this "
-        "BAR data folder; by default the one with this repository in its `games`. Close the lobby first",
+        "data folder of the game; by default the one with this repository in its `games`. Close the lobby first",
     )
     arguments = parser.parse_args()
     if arguments.install_lobby is not None:

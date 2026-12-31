@@ -2,6 +2,7 @@
 -- Runs as the team, so it does not avoid what the team cannot see.
 
 local buildSites = require("modules/mcp_bridge/build_sites")
+local gameFacts = require("modules/mcp_bridge/game_facts")
 local unitKinds = require("modules/mcp_bridge/unit_kinds")
 
 local BUILD_SEARCH_STEP = Game.squareSize * Game.footprintScale
@@ -17,9 +18,9 @@ local SPOTS_UNKNOWN = "Metal and geothermal spots are not known yet. Try again i
 ---@return boolean
 local function isExtractor(unitDef, isMetal)
 	if isMetal then
-		return unitDef.extractsMetal > 0
+		return gameFacts.IsExtractor(unitDef)
 	end
-	return unitDef.customParams.geothermal ~= nil
+	return gameFacts.IsGeothermal(unitDef)
 end
 
 ---@param spot McpSpot
@@ -40,9 +41,11 @@ end
 ---@param unitDef UnitDef
 ---@return boolean
 local function isUpgrade(teamID, occupantID, unitDef)
-	return Spring.AreTeamsAllied(teamID, Spring.GetUnitTeam(occupantID))
+	local techLevel = gameFacts.GetTechLevel(unitDef)
+	return techLevel ~= nil
+		and Spring.AreTeamsAllied(teamID, Spring.GetUnitTeam(occupantID))
 		and not Spring.GetUnitIsBeingBuilt(occupantID)
-		and unitKinds.GetTechLevel(unitDef) > unitKinds.GetTechLevel(UnitDefs[Spring.GetUnitDefID(occupantID)])
+		and techLevel > gameFacts.GetTechLevel(UnitDefs[Spring.GetUnitDefID(occupantID)])
 end
 
 ---@param teamID TeamID

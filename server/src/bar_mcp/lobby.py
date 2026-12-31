@@ -1,4 +1,4 @@
-"""Installs the add-on that lists connected MCP clients in the BAR lobby's "Choose AI" window."""
+"""Installs the add-on that lists connected MCP clients in the lobby's "Choose AI" window."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ class InstallError(Exception):
 
 
 def find_data_folder() -> Path | None:
-    """The BAR data folder that this repository is in, as `games/mcpAI.sdd`."""
+    """The data folder of the game that this repository is in, as `games/mcpAI.sdd`."""
     for folder in BRIDGE.parents:
         if folder.name == "games":
             return folder.parent
@@ -53,11 +53,11 @@ def install(data_folder: Path | None) -> Path:
     """Copy the add-on into the lobby's folder. Returns that folder."""
     data_folder = data_folder or find_data_folder()
     if data_folder is None:
-        raise InstallError("Give the BAR data folder, the one that holds `games` and `LuaMenu`.")
+        raise InstallError("Give the data folder of the game, the one that holds `games` and `LuaMenu`.")
     lobby = data_folder / "LuaMenu"
     config = lobby / CONFIG
     if not config.is_file():
-        raise InstallError(f"There is no {config}. Start the BAR lobby from that folder once, close it, and try again.")
+        raise InstallError(f"There is no {config}. Start the lobby from that folder once, close it, and try again.")
     text = allow_widgets(config.read_text(encoding="utf-8"))
     for source, target in FILES.items():
         (lobby / target).parent.mkdir(parents=True, exist_ok=True)

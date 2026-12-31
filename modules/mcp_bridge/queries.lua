@@ -5,6 +5,7 @@
 local areas = require("modules/mcp_bridge/areas")
 local buildPlaces = require("modules/mcp_bridge/build_places")
 local enemyMemory = require("modules/mcp_bridge/enemy_memory")
+local gameFacts = require("modules/mcp_bridge/game_facts")
 local guide = require("modules/mcp_bridge/guide")
 local missiles = require("modules/mcp_bridge/missiles")
 local orderNames = require("modules/mcp_bridge/order_names")
@@ -14,7 +15,6 @@ local unitBlocking = require("common/unitBlocking")
 local unitIdleStates = require("modules/unit_idle_states")
 local unitKinds = require("modules/mcp_bridge/unit_kinds")
 local userFirestate = require("modules/custom_firestate_defs")
-local windFunctions = require("common/wind_functions")
 
 local LIST_UNITS_LIMIT = 100
 local LIST_UNITS_LIMIT_MAX = 500
@@ -53,9 +53,6 @@ local FIRE_STATES = {
 
 local MOVE_STATES = { [0] = "hold_position", [1] = "maneuver", [2] = "roam" }
 
--- Any aircraft is in all of these, so a weapon limited to one of them still reaches aircraft.
-local AIRCRAFT_CATEGORIES = { "vtol", "notsub", "notship", "nothover", "all", "mobile" }
-
 local spGetFactoryCommands = Spring.GetFactoryCommands
 local spGetUnitDefID = Spring.GetUnitDefID
 local spGetUnitHealth = Spring.GetUnitHealth
@@ -64,7 +61,7 @@ local spGetUnitPosition = Spring.GetUnitPosition
 local spGetUnitTeam = Spring.GetUnitTeam
 
 local getKind = unitKinds.GetKind
-local getTechLevel = unitKinds.GetTechLevel
+local getTechLevel = gameFacts.GetTechLevel
 local isIdle = unitIdleStates.IsIdle
 
 --------------------------------------------------------------------------------
@@ -192,11 +189,11 @@ end
 local function readUnitType(params)
 	local name = params.name
 	if type(name) ~= "string" then
-		return nil, "`name` must be a unit's internal name, such as armcom"
+		return nil, "`name` must be a unit's internal name, as list_units gives"
 	end
 	local unitDef = UnitDefNames[name]
 	if not unitDef then
-		return nil, ("There is no unit type `%s`. Use an internal name, such as armcom"):format(name)
+		return nil, ("There is no unit type `%s`. Use an internal name, as list_units gives"):format(name)
 	end
 	return unitDef.id
 end
@@ -390,47 +387,27 @@ end
 --------------------------------------------------------------------------------
 -- Unit types ------------------------------------------------------------------
 
----@param unitDef UnitDef
----@return number
-local function getEnergyMake(unitDef)
-	-- Solar collectors have a negative upkeep instead of an output.
-	local energy = unitDef.energyMake + math.max(-unitDef.energyUpkeep, 0)
-	if unitDef.windGenerator > 0 then
-		energy = energy + math.min(windFunctions.getAverageWind(), unitDef.windGenerator)
-	end
-	return energy + unitDef.tidalGenerator * Game.tidal
-end
-
 ---For an extractor, the yield of an average spot on this map; nil where it depends on the placement.
 ---@param unitDef UnitDef
 ---@return number?
 local function getMetalMake(unitDef)
-	if unitDef.extractsMetal > 0 then
-		local spots = Script.LuaUI.McpGetSpots()
-		if not spots or not spots.metal[1] then
-			return nil
-		end
-		local worth = 0.0
+	local spots = gameFacts.IsExtractor(unitDef) and Script.LuaUI.McpGetSpots()
+	local worth
+	if spots and spots.metal[1] then
+		worth = 0.0
 		for _, spot in ipairs(spots.metal) do
-			worth = worth + spot.worth
+			worth = worth + spot.worth / #spots.metal
 		end
-		return worth / #spots.metal * unitDef.extractsMetal
 	end
-	local capacity = tonumber(unitDef.customParams.energyconv_capacity) or 0
-	local efficiency = tonumber(unitDef.customParams.energyconv_efficiency) or 0
-	return unitDef.metalMake + capacity * efficiency
+	return gameFacts.GetMetalMake(unitDef, worth)
 end
 
 ---@param unitDef UnitDef
 ---@return boolean
 local function targetsAir(unitDef)
 	for _, weapon in ipairs(unitDef.weapons) do
-		if unitKinds.IsGun(WeaponDefs[weapon.weaponDef]) then
-			for _, category in ipairs(AIRCRAFT_CATEGORIES) do
-				if weapon.onlyTargets[category] then
-					return true
-				end
-			end
+		if unitKinds.IsGun(WeaponDefs[weapon.weaponDef]) and gameFacts.HitsAircraft(weapon.onlyTargets) then
+			return true
 		end
 	end
 	return false
@@ -446,7 +423,7 @@ local queries = {}
 ---@param resource "metal"|"energy"
 ---@return table
 local function describeResource(teamID, resource)
-	local current, storage, pull, income, expense = Spring.GetTeamResources(teamID, resource)
+	local current, storage, pull, income, expense = gameFacts.GetResource(teamID, resource)
 	return {
 		current = round(current or 0),
 		storage = round(storage or 0),
@@ -489,7 +466,7 @@ function queries.get_summary(teamID)
 
 	local frame = Spring.GetGameFrame()
 	local speed, _, paused = Spring.GetGameSpeed()
-	local _, _, _, windStrength = Spring.GetWind()
+	local _, _, windStrength = gameFacts.GetWind()
 	return {
 		frame = frame,
 		time = round(frame / Game.gameSpeed),
@@ -540,15 +517,16 @@ function queries.get_map(teamID)
 	local _, _, minGround, maxGround = Spring.GetGroundExtremes()
 	local startX, _, startZ = Spring.GetTeamStartPosition(teamID)
 	local hasStart = startX and startX > 0 and startZ > 0
+	local windMin, windMax = gameFacts.GetWind()
 	return {
 		name = Game.mapName,
 		width = Game.mapSizeX,
 		height = Game.mapSizeZ,
 		min_ground = round(minGround),
 		max_ground = round(maxGround),
-		water = minGround < 0 and not BAR.Lava.isLavaMap and not gl.GetMapRendering("voidWater"),
-		wind_min = round(Game.windMin),
-		wind_max = round(Game.windMax),
+		water = minGround < 0 and not gameFacts.HasLava() and not gl.GetMapRendering("voidWater"),
+		wind_min = round(windMin),
+		wind_max = round(windMax),
 		tidal = round(Game.tidal),
 		start_position = hasStart and { x = toElmos(startX), z = toElmos(startZ) } or nil,
 		metal_map = spots.isMetalMap or nil,
@@ -712,7 +690,7 @@ function queries.get_unit_type(_teamID, params)
 		build_power = round(unitDef.buildSpeed),
 		build_range = round(unitDef.buildDistance),
 		metal_make = metalMake and round(metalMake),
-		energy_make = round(getEnergyMake(unitDef)),
+		energy_make = round(gameFacts.GetEnergyMake(unitDef)),
 		max_range = round(unitDef.maxWeaponRange),
 		dps = round(unitKinds.GetDamagePerSecond(unitDef)),
 		targets_air = targetsAir(unitDef),
