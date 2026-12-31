@@ -3,7 +3,7 @@
 An AI takes many seconds for each step. So it names a group of its units and gives the group standing orders, which the game
 carries out by itself, about once a second.
 
-A direct order, from the AI or from you, always goes before a standing order. When the unit has carried it out, it goes back
+A direct order, from the AI or from you, goes before a standing order, except that `withdraw` goes before one from the AI. When the unit has carried it out, it goes back
 to its standing order.
 
 ## The standing orders
@@ -19,13 +19,14 @@ A group has at most one of each kind, and only one of `defend`, `attack_when_gat
 
 ??? example "An army that a factory feeds"
 
-    New tanks join by themselves, retreat when hurt and stay out of reach of heavy guns:
+    New tanks join by themselves, retreat when hurt, go back together from a stronger army and stay out of reach of heavy guns:
 
     ```json
     {
       "group": "army",
       "join_from": [22467],
       "retreat": { "x": 710, "z": 7109 },
+      "withdraw": { "x": 710, "z": 7109 },
       "avoid_guns": {}
     }
     ```
@@ -52,6 +53,7 @@ A group has at most one of each kind, and only one of `defend`, `attack_when_gat
       "join_from": [22467], "join_kind": "combat",
       "standing_orders": {
         "retreat": { "x": 710, "z": 7109, "below": 0.3, "until": 0.9, "retreating": [] },
+        "withdraw": { "x": 710, "z": 7109, "below": 0.7, "withdrawing": 0 },
         "avoid_guns": { "min_range": 800, "guns": 0, "held": 0 },
         "attack_when_gathered": {
           "count": 6, "x": 1510, "z": 7109, "target_x": 10788, "target_z": 6144, "repeat": true,
@@ -92,6 +94,7 @@ Each group has:
   order from you, it waits 30 seconds.
 - `patrol` and `guard` never end, so the AI has to add such a unit to the group again.
 - To leave a unit where it is, the AI removes it from the group.
+- `withdraw` goes before the AI's direct orders, but not before yours.
 - An order to a whole `group` leaves out the members that are retreating.
 - `avoid_guns` lets a `fight` or `attack` go ahead when it leads to a place within the gun's reach.
 - `stay_within` turns a unit back at the edge even when the AI ordered it out, but not when you did.

@@ -34,7 +34,7 @@ REQUEST_TIMEOUT = 30.0
 # An LLM that stops listening must not grow this without end. The oldest go first, counted in `dropped_events`.
 MAX_WAITING_EVENTS = 1000
 # What the LLM hears of with the result of any call, because it may go on for long before it asks for an update.
-ATTACKS = {"under_attack", "unit_destroyed", "commander_threatened"}
+ATTACKS = {"under_attack", "unit_destroyed", "commander_threatened", "heavy_losses", "outmatched"}
 
 NO_GAME = (
     "No game is connected. The player has to start a game with no other human players in it, with an AI over MCP or "

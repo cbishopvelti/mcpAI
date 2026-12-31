@@ -1,4 +1,5 @@
 local Troops = require("modules/mcp_bridge/standing_orders/troops")
+local Withdraw = require("modules/mcp_bridge/standing_orders/withdraw")
 
 local GAME_SPEED = Game.gameSpeed
 local MAX_RADIUS = 5000 -- elmos
@@ -149,7 +150,7 @@ end
 function Defend.tick(troops, order)
 	local defenders = Troops.GetReady(troops)
 	local target = findTarget(troops, order, defenders)
-	if not target then
+	if not target or not Withdraw.MayAttack(troops, defenders, target.x, target.z) then
 		if order.alarm then
 			if troops.frame - order.alarm.seenFrame < ALL_CLEAR_FRAMES then
 				return

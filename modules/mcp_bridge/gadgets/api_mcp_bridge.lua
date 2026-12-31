@@ -149,6 +149,7 @@ local FirstProduction = require("modules/mcp_bridge/first_production")
 local Flights = require("modules/mcp_bridge/missile_flights")
 local GameFacts = require("modules/mcp_bridge/game_facts")
 local Groups = require("modules/mcp_bridge/groups")
+local LossWatch = require("modules/mcp_bridge/loss_watch")
 local LostExtractors = require("modules/mcp_bridge/lost_extractors")
 local Opening = require("modules/mcp_bridge/opening")
 local Orders = require("modules/mcp_bridge/orders")
@@ -179,6 +180,7 @@ end
 local SCRIPT_MILLISECONDS = 2 -- for the scripts of all teams, in one frame
 local MAY_WRITE_SETTING = "MCPNewScripts" -- 0 keeps clients from writing scripts
 
+local FRONT_FRAMES = 10 -- between two looks at whether an army should withdraw
 local KEEP_FRAMES = 10 * GAME_SPEED -- between two copies for a saved game
 local KEPT_VERSION = 3 -- to be raised when the tables of groups, standing orders or memories change
 -- These change what a saved game keeps, and are worth a copy at once.
@@ -211,6 +213,7 @@ local EVENT_CALLINS = {
 ---@field factoryExits McpFactoryExits
 ---@field enemyGroups McpEnemyGroups
 ---@field commanderWatch McpCommanderWatch
+---@field lossWatch McpLossWatch
 ---@field turretOrders table<UnitID, integer> frame at which each construction turret was last told to look for work
 ---@field idleUnits McpIdleUnits
 ---@field combatMicro McpCombatMicro
@@ -266,6 +269,7 @@ local function getSummary(teamID, groups, enemyGroups, lostExtractors)
 		return not groups:isStandingBy(unitID)
 	end)
 	summary.enemy_groups = enemyGroups:describe()
+	summary.remembered_armies = enemyGroups:describeRemembered()
 	summary.lost_extractors = lostExtractors:describe()
 	return summary
 end
@@ -318,7 +322,7 @@ local function newView(seat)
 		kept = nil
 	end
 	local groups = earlier.groups or Groups.new(teamID)
-	local enemyGroups = EnemyGroups.new(teamID)
+	local enemyGroups = earlier.enemyGroups or EnemyGroups.new(teamID)
 	local lostExtractors = earlier.lostExtractors or LostExtractors.new(teamID, kept and kept.lostExtractors)
 	local function record(event)
 		local frame = Spring.GetGameFrame() -- it returns a second value, which `record` must not get
@@ -327,6 +331,7 @@ local function newView(seat)
 	if kept then
 		groups:import(kept.groups)
 		EnemyMemory.Import(teamID, kept.memories)
+		enemyGroups:import(kept.armies)
 	end
 	if not earlier.groups then
 		FirstProduction.Import(teamID, kept and kept.productions)
@@ -338,6 +343,12 @@ local function newView(seat)
 			return isIdle(unitID) and not combatMicro:isAway(unitID)
 		end,
 		record = record,
+		findFront = function(unitIDs)
+			return Strength.FindFront(teamID, unitIDs, enemyGroups)
+		end,
+		assess = function(unitIDs, x, z, areAllThere)
+			return Strength.Assess(teamID, unitIDs, x, z, enemyGroups, areAllThere)
+		end,
 		onReturned = function(group, unitIDs)
 			scripts:onReturned(group, unitIDs)
 		end,
@@ -387,6 +398,7 @@ local function newView(seat)
 		factoryExits = FactoryExits.new(),
 		enemyGroups = enemyGroups,
 		commanderWatch = CommanderWatch.new(teamID),
+		lossWatch = LossWatch.new(teamID),
 		turretOrders = {},
 		idleUnits = IdleUnits.new(teamID),
 		combatMicro = combatMicro,
@@ -417,6 +429,7 @@ local function keep(view)
 			groups = view.groups:export(),
 			productions = FirstProduction.Export(teamID),
 			memories = EnemyMemory.Export(teamID),
+			armies = view.enemyGroups:export(),
 			lostExtractors = view.lostExtractors:export(),
 			settings = view.updates:getSettings(),
 			scripts = scripts,
@@ -482,7 +495,7 @@ function methods.get_summary(teamID)
 end
 
 function methods.compare_strength(teamID, params)
-	return Strength.Compare(teamID, params, views[teamID].groups, views[teamID].enemyGroups:getVisible())
+	return Strength.Compare(teamID, params, views[teamID].groups, views[teamID].enemyGroups)
 end
 
 ---Gives orders that are the client's own, which count as its actions.
@@ -700,9 +713,22 @@ end
 ---@param view McpTeamView
 ---@param frame integer
 local function recordThreats(view, frame)
-	view.enemyGroups:look(frame)
 	for _, event in ipairs(view.commanderWatch:check(view.enemyGroups:getVisible(), frame)) do
 		view.scripts:onEvent(event)
+		view.updates:record(event, frame)
+	end
+end
+
+---@param view McpTeamView
+---@param frame integer
+local function recordLosses(view, frame)
+	local function getGroup(unitID)
+		return view.groups:getName(unitID)
+	end
+	local function assess(unitIDs, x, z)
+		return Strength.Assess(view.seat.teamID, unitIDs, x, z, view.enemyGroups)
+	end
+	for _, event in ipairs(view.lossWatch:check(getGroup, assess, frame)) do
 		view.updates:record(event, frame)
 	end
 end
@@ -775,11 +801,22 @@ end
 ---@param view McpTeamView
 ---@param frame integer
 local function follow(view, frame)
+	try(view, view.enemyGroups.look, view.enemyGroups, frame)
 	try(view, recordNews, view, frame)
 	try(view, recordThreats, view, frame)
+	try(view, recordLosses, view, frame)
 	try(view, employIdle, view, frame)
 	if not try(view, view.updates.tick, view.updates, frame) then
 		view.updates:clear() -- an event that cannot be sent would stop all later ones
+	end
+end
+
+---@param view McpTeamView
+---@param frame integer
+local function watchFronts(view, frame)
+	if view.groups:hasFronts() then
+		view.enemyGroups:look(frame)
+		view.groups:watchFronts()
 	end
 end
 
@@ -1010,6 +1047,10 @@ function gadget:GameFrame(frame)
 			end
 		end
 		showRunningScripts()
+	elseif frame % FRONT_FRAMES == 0 then
+		for _, view in pairs(views) do
+			try(view, watchFronts, view, frame)
+		end
 	end
 end
 
@@ -1103,6 +1144,7 @@ function gadget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, _, attack
 	for teamID, view in pairs(views) do
 		if teamID == unitTeam then
 			if not PLANNED_DEATHS[weaponDefID] or (attackerTeam and isEnemy(view, attackerTeam)) then
+				view.lossWatch:onDestroyed(unitID)
 				recordHitAs(view, "unit_destroyed", unitID, attackerID, attackerTeam)
 				view.lostExtractors:onLoss(unitID, unitDefID)
 			end
@@ -1112,6 +1154,7 @@ function gadget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, _, attack
 				view.scripts:onKill(attackerID, UnitDefs[unitDefID].metalCost or 0)
 			end
 			EnemyMemory.Forget(teamID, unitID)
+			view.enemyGroups:forget(unitID)
 		end
 		view.lastSpotted[unitID] = nil
 		view.isNewFactory[unitID] = nil

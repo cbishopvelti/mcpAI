@@ -237,6 +237,8 @@ the same area merge until they are sent, and `count` says how many there were.
 | `under_attack` | `x`, `z`, `count`, `names`, `attackers`, `unknown_attacker`: own units damaged near a point |
 | `commander_threatened` | `unit_id`, `name`, `x`, `z`, `health` (0 to 1) of the commander, and, unless it only loses health to something unseen, `enemies` (`{name: count}`), `enemy_metal`, `distance` to the nearest, `enemy_x`, `enemy_z` (their centre): see [below](#commanders-under-threat). Goes around `min_gap_seconds` |
 | `fell_back` | `count`, `x`, `z`, `to_x`, `to_z`, `enemy` (`name`, `x`, `z`): units gave up on enemies that outrange them and keep away: see [Units in a fight](#units-in-a-fight). At most once in 30 seconds |
+| `heavy_losses` | `group`, or `unit_ids` for units in no group, `x`, `z`, `lost` (0 to 1), `left` (`{name: count}`), `advantage`, `enemies` (`{name: count}`): see [Armies that lose](#armies-that-lose). Goes around `min_gap_seconds` |
+| `outmatched` | `group`, `action` (`withdrew` or `held`), `count`, `x`, `z` of the fight, `advantage`, `enemies`, and for `withdrew` also `to_x`, `to_z`: what the standing order [`withdraw`](#groups-and-standing-orders) did. Goes around `min_gap_seconds` |
 | `enemy_spotted` | `unit_id`, `name`, `x`, `z`, `count`: not one that was in sight less than 3 minutes before, and a building only once |
 | `enemy_destroyed` | `unit_id`, `name`, `x`, `z`, `count`: only when the team could see it |
 | `resource_low` | `resource`: `metal` or `energy` has run out. `wanted_by`: `{name: amount per second}` of the up to 4 types that want most of it, by what is built or what runs |
@@ -262,7 +264,7 @@ longest. It is `true` when not even the direction is known.
 The server shortens updates for the LLM: see its [README](../../server/README.md#updates).
 
 Defaults: `interval_seconds` 60, `min_gap_seconds` 20, `wake_on` `game_start`, `game_over`, `under_attack`, `commander_threatened`, `fell_back`,
-`unit_idle`, `army_idle`, `unit_destroyed`, `factory_blocked`, `standing_order_ended`, `group_empty`, and the script, missile and nuke events. An `under_attack` that hit only unarmed buildings and economy wakes from
+`heavy_losses`, `outmatched`, `unit_idle`, `army_idle`, `unit_destroyed`, `factory_blocked`, `standing_order_ended`, `group_empty`, and the script, missile and nuke events. An `under_attack` that hit only unarmed buildings and economy wakes from
 its third hit on.
 
 ## Methods
@@ -281,12 +283,12 @@ in their reach. For the player's own team the game's widget does that, unless th
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `get_summary` | | `frame`, `time`, `paused`, `speed`, `started`, `over`, `team_id`, `faction`, `metal` and `energy` (each `current`, `storage`, `income`, `expense`, `pull`), `own_units` (`{name: count}`), `under_construction` (count), `idle_builders` and `idle_factories` (unit ID lists), `visible_enemies` (`{name: count}`, with radar contacts under `unknown`), `remembered_enemies` (`{name: count}`, buildings seen earlier and not visible now), `enemy_groups`, as [below](#enemy-groups), `lost_extractors` (`[x, z]` pairs under `free` and `enemy`, by who has the place now: the latest 20 finished extractors that the team lost and did not give up itself, without those it has again or a builder has queued), `wind`, `missiles` (`{name: count}` of those ready in the team's launchers and anti-nukes, absent without any), `demand`, as [below](#what-uses-metal-and-energy), which updates leave out |
+| `get_summary` | | `frame`, `time`, `paused`, `speed`, `started`, `over`, `team_id`, `faction`, `metal` and `energy` (each `current`, `storage`, `income`, `expense`, `pull`), `own_units` (`{name: count}`), `under_construction` (count), `idle_builders` and `idle_factories` (unit ID lists), `visible_enemies` (`{name: count}`, with radar contacts under `unknown`), `remembered_enemies` (`{name: count}`, buildings seen earlier and not visible now), `enemy_groups` and `remembered_armies`, as [below](#enemy-groups), `lost_extractors` (`[x, z]` pairs under `free` and `enemy`, by who has the place now: the latest 20 finished extractors that the team lost and did not give up itself, without those it has again or a builder has queued), `wind`, `missiles` (`{name: count}` of those ready in the team's launchers and anti-nukes, absent without any), `demand`, as [below](#what-uses-metal-and-energy), which updates leave out |
 | `get_guide` | | `win_condition` of this match, `guide` (text), `siege_ranges` (the team's own) and `enemy_defence_ranges` (each `{name: range}`, absent while the faction is unknown) |
 | `get_map` | | `name`, `width`, `height`, `min_ground`, `max_ground`, `water` (boolean), `wind_min`, `wind_max`, `tidal`, `start_position` (`x`, `z`), `metal_map` (true where metal is everywhere, and `metal_spots` is empty), `metal_spots` and `geo_spots` (each `[x, z]` pairs under `free`, `own`, `ally` or `enemy`, by who holds the spot, a remembered enemy building included; an empty one is absent), `reach`, as [below](#reach) |
 | `get_overview` | | `cell` (elmos), `terrain` and `enemies`, as [below](#the-overview) |
 | `get_path` | `unit_id` (own), `x`, `z` | `reachable`, `length` (elmos), `seconds` at full speed, `waypoints` (up to 6 `[x, z]`, the last where the path ends, which is short of `x`, `z` when that is not reachable), `guns` (`{name: count}` of the known enemy buildings whose range the path enters). Only `reachable` when no path was found. Aircraft fly straight, and get no `guns` |
-| `compare_strength` | `x`, `z`, `radius` (default 1000, max 5000), `group` or `unit_ids` (without both: all armed mobile units of the team, without builders) | `yours` and `enemy` (each `units` as `{name: count}`, `metal`, `range`, the longest), `advantage`, `in_sight` (whether the team sees the place now), as [below](#comparing-strength) |
+| `compare_strength` | `x`, `z`, `radius` (default 1000, max 5000), `group` or `unit_ids` (without both: all armed mobile units of the team, without builders) | `yours` and `enemy` (each `units` as `{name: count}`, `metal`, `range`, the longest), `advantage`, `in_sight` (whether the team sees the place now), `warning` (absent without a reason for one), as [below](#comparing-strength) |
 | `list_teams` | | `teams`: `team_id`, `ally_team_id`, `relation` (`self`, `ally`, `enemy`), `faction`, `is_ai`, `dead`, `name` |
 | `list_units` | `scope` (`own`, `ally`, `enemy`; default `own`), `kind` (`builder`, `factory`, `combat`, `building`, `economy`), `name`, `x`, `z`, `radius`, `detail` (`areas`, `ids`, `units`; default `areas`), `limit` (of areas or units; default 100, max 500) | `areas` or `units`, as [below](#lists-of-units); `total` (units), `truncated` |
 | `get_unit` | `unit_id` | A row of `units` plus `title`, `max_health`, `orders` (`command`, target or position), `build_options` (names), `fire_state`, `move_state`, `repeat`, `priority` (absent when normal), `missiles`, as far as the team may see |
@@ -435,11 +437,19 @@ up to 8 groups with the most metal first. It is brought up to date once a second
 | `metal` | What the known ones cost together, as a measure of strength |
 | `heading`, `speed` | `N`, `NE`, `E` and so on, and elmos per second, over the last 5 to 10 seconds. Left out for a group that stands, or has just come into sight |
 
+`remembered_armies` has the same for armed units that the team saw in the last 5 minutes and that are now neither in sight nor
+known on its radar, up to 5 groups. Place, heading and speed are those when they were last seen, and `last_seen` is that game second, for the
+latest of them. It holds only what a player could remember: a unit stays in it when it dies out of sight, and nothing says that a
+new dot on radar is one of them.
+
 ### Comparing strength
 
 The enemy side has the armed enemies within `radius` of the place that the team sees or has on radar, the buildings there that
-it remembers, and those further away whose guns reach the place. A moving dot on radar counts as the average of the known
-enemies there, or of the team's own units when none is known.
+it remembers, and those further away whose guns reach the place. An army that went out of sight in the last 2 minutes counts where it was
+seen, unless the team now sees that place without it. Each dot on radar counts as the average armed enemy unit that the team saw in the
+last 5 minutes, or as the average of the team's own units when it saw none, also in `metal`. As many dots as remembered units
+are taken to be those. Dots that stand still count too, although they may be harmless buildings. When at least half of the
+enemies are dots, or when the team neither sees the place nor knows of an enemy there, `warning` says so.
 
 `advantage` is the team's power divided by the enemy's, up to 100, and absent when no known enemy there can hurt the units. The power
 of a side is its health times its damage per second against the other side, since twice as many units last twice as long and do twice
@@ -449,6 +459,14 @@ the side with the longer range is mostly turrets.
 That rule was fitted to fights in the engine between units of one type on each side, most of them early ones, in both games. In
 those, whoever had an advantage of 1.5 or more won. It knows nothing of terrain, area damage, D-guns, shields, repair or how well units
 are steered.
+
+### Armies that lose
+
+`heavy_losses` comes within a second when an army has lost a quarter of its value in one fight, and again at each further quarter. The
+value of a unit is its metal cost times the health it has left, so damage counts before units die. An army is a group of the
+client, wherever its units are, or armed units in no group within 1000 elmos of each other. Those worth less than 400 metal are left out, and so
+are commanders. A fight ends after 30 seconds without a loss. `advantage` is that of [comparing strength](#comparing-strength) for those left
+near the place, with all on their side who are there. Dots that stand still, and turrets that do not reach the place, do not count in it.
 
 ### Commanders under threat
 
@@ -561,6 +579,7 @@ has one kind:
 | Standing order | Fields | What the group does |
 | --- | --- | --- |
 | `retreat` | `x`, `z`, `below` (default 0.3), `until` (default 0.9) | A member whose health falls under `below` moves to the place, and rejoins the others at `until` |
+| `withdraw` | `x`, `z`, `below` (default 0.7) | All members go to the place together when their `advantage` stays below `below` for two looks, of which it takes three a second, over the enemies within 1500 elmos of the member that is nearest to one. It looks once an enemy army is within 1200 elmos, or a turret within 200 of its range, so mostly before the first shot. Members then stand by until 80% are there. `attack_when_gathered` and `defend` send the group to no fight with less than 1.25 times `below`. `outmatched` tells of both |
 | `attack_when_gathered` | `count`, `x`, `z`, `target_x`, `target_z`, `repeat` (default false) | The members gather. Once `count` are there, all of these fight their way to the target. Ends then, unless it repeats |
 | `defend` | `x`, `z`, `radius` (max 5000), `help_radius` | The members wait at the place, and fight visible enemies within the radius. When something that moves on the ground hits the team from up to 1500 elmos further out, they go after it, unless the enemies there are worth more than 1.5 times their metal. With `help_radius`, they also go to a constructor or commander of the team that an enemy hits within that distance of the place. Of several such groups the nearest goes |
 | `scout` | `x`, `z`, `radius` (all three left out: the whole map), `every` (30 to 3600 seconds, default 120) | Each member goes to the nearest place that was out of sight for that long and that no other goes to, and home when none is left. Where a scout is lost, none goes for 5 minutes |
@@ -582,14 +601,29 @@ Who goes first:
   carried it out. Once it has been idle for 5 seconds, or 30 after an order from a person, it gathers, defends or scouts
   again, and goes on retreating if it was. `add`, or a new standing order, has it back at once, and `remove` keeps it
   where it is. Units on `patrol` or `guard` are never done. Setting a fire state or another state changes nothing here.
+- `withdraw` goes before the client's direct orders, because these are often older than what the group has run into, but not before a person's. An
+  order to the `group` fails while it withdraws. One by `unit_ids` goes ahead, and `withdraw` leaves these units alone until they have carried it out.
 - An order to a `group` leaves out the members that are retreating.
 - `avoid_guns` lets a client's `fight` or `attack` go ahead when it leads to a place within the gun's reach, and stops
   all else. A unit that carries out a person's order is left alone.
 - `stay_within` turns back a unit with a direct order of the client too, and a script's, but not one with a person's order
-  or one that retreats. A unit inside may work on or shoot at what is outside. The other standing orders of the group, and
+  or one that retreats or withdraws. A unit inside may work on or shoot at what is outside. The other standing orders of the group, and
   units that find work for themselves, leave out what is outside.
 - Builders stay away while armed enemies, or enemy defences seen earlier, reach the site.
 - A building that the team removes on purpose is no longer rebuilt, and an upgrade takes the place of the old one.
+
+What `withdraw` saves depends on how early the team sees the enemy. Measured in engine 2026.09.03 on flat ground, one fight each and counted after 45 to 75 seconds, in which both sides
+`fight` towards each other and the group's place is 2800 elmos behind the clash:
+
+| Group | Enemy | Units left without it | With it |
+| --- | --- | --- | --- |
+| 12 Stouts | 7 Bulls, not seen before | 3 | 5 |
+| 12 Stouts | 7 Bulls, on the team's radar | 4 | 9 |
+| 12 Stouts | 7 Bulls, seen there a minute before | 0 | 12 |
+| 16 Pawns | 14 Blitzes, which are as fast | 0 | 7 |
+
+The advantage is too high while most of the enemies are still unseen, so an army without scouts or radar turns back late. A look took
+3.4 ms on average, and 7 at most, with 120 units on each side.
 
 Idle builders with such work are not reported idle, except for `claim_metal` when no spot is left to claim. Scouting
 itself is not reported: what the scouts find comes as `enemy_spotted`.
@@ -603,7 +637,7 @@ Each group in the results has:
 | `x`, `z`, `health` | The centre and the mean health of its units. `health` is 0 to 1, left out when it rounds to 1 |
 | `orders` | `{order: count}`, `none` included |
 | `join_from`, `join_kind` | Present when factories feed the group |
-| `standing_orders` | By kind, the fields it was given and how far it is: `retreating` (unit IDs), `gathered` and `on_the_way`, `defenders` and `fighting`, `buildings` (count) and `missing`, `under_way` with `open_spots` `out_of_reach` (how many of those its builders cannot get to) and `deadly_spots` (left out because builders died there), `outside` (count), `wrecks_left` or `overdue` places, `guns` known and units `held`, `built` and `building`, and `waiting_for`, why nothing happens |
+| `standing_orders` | By kind, the fields it was given and how far it is: `retreating` (unit IDs), `withdrawing` (count), `gathered` and `on_the_way`, `defenders` and `fighting`, `buildings` (count) and `missing`, `under_way` with `open_spots`, `out_of_reach` (how many of those its builders cannot get to) and `deadly_spots` (left out because builders died there), `outside` (count), `wrecks_left` or `overdue` places, `guns` known and units `held`, `built` and `building`, and `waiting_for`, why nothing happens |
 | `on_direct_orders` | How many units a direct order keeps from all this, or their IDs when `list_groups` names the group |
 
 `script` is `true` while a script commands the group.
@@ -631,7 +665,7 @@ What keeps a script in bounds:
 A direct order wins over a script as it does over a standing order, and the script has the unit back in the same way. The
 unit then gets the script's last order again, as one does that `add` names, with those queued behind it, because the script may have no reason to repeat
 it. That is left out when one of them is no `move`, `fight`, `patrol`, `guard` or `attack` on a unit. While all units of
-the group are away, on direct orders or retreating, the script pauses. `retreat` goes on beside a script, and so does
+the group are away, on direct orders or retreating, the script pauses. `retreat` and `withdraw` go on beside a script, and so do
 `avoid_guns` and `stay_within`, which let the script have a unit back once it has turned round. A group with another standing order takes
 no script, and a group with a script no other standing order.
 

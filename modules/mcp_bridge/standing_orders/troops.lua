@@ -24,6 +24,7 @@ local CROWD_RADIUS, CROWD_RADIUS_PER_ROOT = 200, 40 -- elmos
 ---@class McpGroupMember
 ---@field unitID UnitID
 ---@field retreat "away"|"overruled"|nil overruled while it carries out a direct order that came after
+---@field withdraw "away"|"overruled"|nil the same, while the whole group withdraws
 ---@field direct McpDirectOrder?
 ---@field isReleased boolean whether it went off to the attack that the group gathered for
 ---@field orderedFrame integer? when it last got a direct order
@@ -46,6 +47,9 @@ local CROWD_RADIUS, CROWD_RADIUS_PER_ROOT = 200, 40 -- elmos
 ---@field isIdle fun(unitID: UnitID): boolean
 ---@field report fun(kind: string, unitName: string, x: number, z: number) that the standing order did something
 ---@field finish fun(kind: string, reason: string)
+---@field tell fun(event: table) an event about the group
+---@field findFront fun(unitIDs: UnitID[]): number?, number? where they fight or are about to
+---@field assess fun(unitIDs: UnitID[], x: number, z: number, areAllThere: boolean?): McpOdds
 
 ---@class McpStandingOrder
 ---@field read fun(params: table, teamID: TeamID, previous: table?): table?, string?
@@ -182,11 +186,14 @@ end
 ---@param member McpGroupMember
 function Troops.TakeBack(member)
 	member.direct, member.heldBy = nil, nil
-	if member.retreat ~= "away" then
+	if member.retreat ~= "away" and member.withdraw ~= "away" then
 		member.sentFrame = nil
 	end
 	if member.retreat == "overruled" then
 		member.retreat = "away"
+	end
+	if member.withdraw == "overruled" then
+		member.withdraw = nil
 	end
 end
 
@@ -207,6 +214,7 @@ function Troops.GetReady(troops)
 		return not member.isReleased
 			and not member.direct
 			and not member.retreat
+			and not member.withdraw
 			and Troops.GetType(member.unitID).isMobile
 	end)
 end

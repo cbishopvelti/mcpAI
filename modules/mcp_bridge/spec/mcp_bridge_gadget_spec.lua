@@ -33,6 +33,10 @@ describe("MCP Bridge gadget", function()
 	local loadTold ---@type McpLoad?
 	local rulesParams ---@type table<string, string?> of all teams, as a saved game keeps them
 	local receive ---@type function
+	local losses ---@type table[] what the loss watch finds next
+	local lostUnitIDs ---@type integer[] that the loss watch was told of
+	local importedArmies ---@type table?
+	local forgotten ---@type integer[]
 	local threats ---@type table<integer, table[]> by team, what its commander watch finds next
 	local steered ---@type table<integer, integer> turns by team, and the units that were hit
 	local employed ---@type integer[] teams whose turrets were told to look for work
@@ -45,6 +49,7 @@ describe("MCP Bridge gadget", function()
 	local function start(isSynced)
 		gadget, callins, syncActions, stockpileTargets, toUnsynced = {}, {}, {}, {}, {}
 		library, records, runningShown, stops = {}, {}, {}, {}
+		losses, lostUnitIDs, importedArmies, forgotten = {}, {}, nil, {}
 		threats, employed, madeRoom, hits, counted, steered = {}, {}, {}, {}, {}, {}
 		env = SpecEnv.new({
 			gadget = gadget,
@@ -207,6 +212,18 @@ describe("MCP Bridge gadget", function()
 								assert.equal(teamID, readAs)
 							end,
 							getVisible = function() end,
+							export = function()
+								return { [77] = { unitID = 77 } }
+							end,
+							import = function(_, armies)
+								importedArmies = armies
+							end,
+							forget = function(_, unitID)
+								forgotten[#forgotten + 1] = unitID
+							end,
+							describeRemembered = function()
+								return {}
+							end,
 							describe = function()
 								return { { metal = teamID } }
 							end,
@@ -220,6 +237,20 @@ describe("MCP Bridge gadget", function()
 								local found = threats[teamID] or {}
 								threats[teamID] = nil
 								return found
+							end,
+						}
+					end,
+				},
+				["modules/mcp_bridge/loss_watch.lua"] = {
+					new = function(teamID)
+						return {
+							check = function()
+								local found = teamID == RED and losses or {}
+								losses = teamID == RED and {} or losses
+								return found
+							end,
+							onDestroyed = function(_, unitID)
+								lostUnitIDs[#lostUnitIDs + 1] = unitID
 							end,
 						}
 					end,
@@ -465,6 +496,7 @@ describe("MCP Bridge gadget", function()
 				readAs = BLUE,
 				idle_builders = { 11 },
 				enemy_groups = { { metal = BLUE } },
+				remembered_armies = {},
 				lost_extractors = {},
 				demand = { { builds = "armllt" } },
 			}
@@ -612,6 +644,18 @@ describe("MCP Bridge gadget", function()
 			assert.equal(51, delivered[1].clientID)
 			assert.equal(1820, delivered[1].message.events[1].enemy_metal)
 			assert.same({ { metal = RED } }, delivered[1].message.summary.enemy_groups)
+		end)
+
+		it("tells a client at once that an army is losing", function()
+			start(false)
+			gadget:Update()
+			frame = 990
+			gadget:GameFrame(990)
+			delivered, frame = {}, 1020
+			losses = { { event = "heavy_losses", group = "army", lost = 0.25 } }
+			gadget:GameFrame(1020)
+			assert.equal(1, #delivered)
+			assert.equal(0.25, delivered[1].message.events[1].lost)
 		end)
 
 		it("keeps the turrets of AIs at work, and leaves the player's own to the game", function()
@@ -974,6 +1018,7 @@ describe("MCP Bridge gadget", function()
 			gadget:UnitDestroyed(12, TANK, RED, 21, TANK, BLUE, DEATHS.Reclaimed)
 			gadget:UnitDestroyed(11, BUILDER, RED, nil, nil, nil, DEATHS.SelfD)
 			assert.same({ "unit_destroyed", "unit_destroyed" }, eventsByClient()[51])
+			assert.same({ 12, 11 }, lostUnitIDs)
 		end)
 
 		it("reports a factory with a unit that cannot get out", function()
@@ -1092,6 +1137,7 @@ describe("MCP Bridge gadget", function()
 				assert.is_nil(loadTold)
 				load()
 				assert.equal(30, loadTold.time)
+				assert.same({ [77] = { unitID = 77 } }, importedArmies)
 				local groups = call("list_groups").groups
 				assert.same({ "army", "guard" }, { groups[1].group, groups[2].group })
 				assert.is_true(groups[1].script)

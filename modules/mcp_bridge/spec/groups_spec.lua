@@ -20,6 +20,8 @@ describe("MCP bridge groups", function()
 	local spots ---@type { isMetalMap: boolean, metal: McpSpot[] }
 	local features ---@type table<integer, { x: number, z: number, metal: number }>
 	local resources ---@type table<string, number[]> current, storage, pull and income
+	local front ---@type { x: number, z: number }?
+	local advantage ---@type number?
 	local isInSight ---@type fun(x: number, z: number): boolean
 
 	local function addUnit(unitID, def, x, z, team)
@@ -77,6 +79,7 @@ describe("MCP bridge groups", function()
 		cutOffFrom = {}
 		events, given, frame, isBlocked = {}, {}, 3000, false
 		units, remembered, returned = {}, {}, {}
+		front, advantage = nil, nil
 		spots = { isMetalMap = false, metal = {} }
 		features = {}
 		resources = { metal = { 100, 1000, 10, 10 }, energy = { 1000, 1000, 10, 10 } }
@@ -292,6 +295,14 @@ describe("MCP bridge groups", function()
 			end,
 			record = function(event)
 				events[#events + 1] = event
+			end,
+			findFront = function()
+				if front then
+					return front.x, front.z
+				end
+			end,
+			assess = function()
+				return { advantage = advantage, enemies = { corbull = 7 } }
 			end,
 			onReturned = function(group, unitIDs)
 				returned[group] = unitIDs
@@ -1174,6 +1185,14 @@ describe("MCP bridge groups", function()
 			assert.same({}, tick(5))
 		end)
 
+		it("lets a unit leave that retreats", function()
+			set({ group = "boss", retreat = { x = 3000, z = 1000 } })
+			units[11].health = 0.1
+			assert.near(3000, tick()[1].params[1], 1e-3)
+			units[11].x = 1600
+			assert.same({}, tick(5))
+		end)
+
 		it("says where a unit may go, and refuses what would send the group elsewhere", function()
 			assert.is_true(groups:mayGo(11, 1500, 1000))
 			assert.is_false(groups:mayGo(11, 1600, 1000))
@@ -1232,6 +1251,133 @@ describe("MCP bridge groups", function()
 			assert.is_string(groups:list({}).groups[1].standing_orders.reclaim.waiting_for)
 			resources.metal[1] = 500
 			assert.equal(2, #tick())
+		end)
+	end)
+
+	describe("withdraw", function()
+		before_each(function()
+			for unitID = 11, 14 do
+				addUnit(unitID, TANK, 2000, 2000)
+			end
+			set({ group = "army", add = { 11, 12, 13, 14 }, withdraw = HOME })
+			front = { x = 2000, z = 2000 }
+		end)
+
+		it("takes the whole group back once it is outmatched, and lets it go when it is there", function()
+			groups:onDirectOrder({ 11, 12, 13, 14 }, false)
+			advantage = 0.7
+			assert.equal(0, #tick(3))
+			advantage = 0.4
+			assert.equal(0, #tick())
+			tick()
+			assert.equal(1, #given)
+			assert.same({ 11, 12, 13, 14 }, given[1].unitIDs)
+			assert.equal(MOVE, given[1].commandID)
+			assert.equal(100, given[1].params[1])
+			assert.same({
+				event = "outmatched",
+				action = "withdrew",
+				group = "army",
+				count = 4,
+				advantage = 0.4,
+				enemies = { corbull = 7 },
+				x = 2000,
+				z = 2000,
+				to_x = 100,
+				to_z = 100,
+			}, events[1])
+			assert.is_true(groups:isStandingBy(11))
+			assert.equal(4, groups:list({}).groups[1].standing_orders.withdraw.withdrawing)
+			arrive()
+			tick()
+			assert.is_false(groups:isStandingBy(11))
+			front = { x = 300, z = 100 } -- it has nowhere better to go
+			assert.equal(0, #tick(5))
+			assert.equal(1, #events)
+		end)
+
+		it("looks between the seconds too", function()
+			assert.is_true(groups:hasFronts())
+			advantage = 0.4
+			tick()
+			groups:watchFronts()
+			assert.equal("withdrew", events[1].action)
+			set({ group = "army", cancel = { "withdraw" } })
+			assert.is_false(groups:hasFronts())
+		end)
+
+		it("keeps an order to the group from sending it back, but not one to its units", function()
+			advantage = 0.4
+			tick(2)
+			assert.matches("withdraws from stronger enemies", select(2, groups:getOrderable("army")))
+			assert.equal(4, #groups:getOrderable("army", true))
+			groups:onDirectOrder({ 11 }, false)
+			units[11].order = { id = FIGHT, params = { 2000, 0, 2000 } }
+			assert.equal(0, #tick(3))
+			assert.same({ 11 }, (groups:getOrderable("army")))
+			units[11].order = nil
+			tick(7)
+			assert.equal(MOVE, units[11].order.id)
+		end)
+
+		it("leaves alone who a person ordered, and takes along who joins", function()
+			groups:onDirectOrder({ 11 }, true)
+			advantage = 0.4
+			tick(2)
+			assert.same({ 12, 13, 14 }, given[1].unitIDs)
+			addUnit(15, TANK, 2000, 2000)
+			set({ group = "army", add = { 15 } })
+			assert.same({ 15 }, tick()[1].unitIDs)
+		end)
+
+		it("holds back an attack on stronger enemies, says so once, and goes when it is strong enough", function()
+			front, advantage = nil, 0.8
+			local target = { count = 4, x = 2000, z = 2000, target_x = 4000, target_z = 4000 }
+			set({ group = "army", attack_when_gathered = target })
+			tick(5)
+			assert.same({ "outmatched:army" }, eventNames())
+			assert.equal("held", events[1].action)
+			assert.equal(4000, events[1].x)
+			assert.matches("0.80", groups:list({}).groups[1].standing_orders.withdraw.waiting_for)
+			advantage = 0.9
+			tick()
+			assert.equal(FIGHT, given[1].commandID)
+			assert.is_nil(groups:list({}).groups[1].standing_orders.withdraw.waiting_for)
+		end)
+
+		it("does not send defenders at stronger intruders", function()
+			front, advantage = nil, 0.5
+			set({ group = "army", defend = { x = 2000, z = 2000, radius = 1500 } })
+			arrive()
+			addUnit(21, TANK, 3000, 2000, ENEMY_TEAM)
+			tick(12)
+			assert.same(
+				{},
+				table.filterArray(given, function(order)
+					return order.params[1] == 3000
+				end)
+			)
+			advantage = 1
+			tick()
+			assert.equal(3000, given[1].params[1])
+		end)
+
+		it("goes on beside a script, which then has no units", function()
+			assert.is_true((groups:canScript("army")))
+			groups:setScripted("army", true)
+			advantage = 0.4
+			tick(2)
+			assert.same({}, groups:getScripted("army"))
+			assert.is_true(groups:isAway("army"))
+		end)
+
+		it("ends with cancel, and refuses what makes no sense", function()
+			advantage = 0.4
+			tick(2)
+			set({ group = "army", cancel = { "withdraw" } })
+			assert.equal(4, #groups:getOrderable("army"))
+			assert.is_nil(groups:set({ group = "army", withdraw = { x = 1, z = 1, below = 0 } }))
+			assert.is_nil(groups:set({ group = "army", withdraw = { x = -1, z = 1 } }))
 		end)
 	end)
 

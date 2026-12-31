@@ -57,7 +57,7 @@ turretlaser at outer extractors, turretriot against raiders, turretmissile again
 NUKES
 staticnuke is very expensive, and builds a missile only when ordered: `stockpile` with a count. staticantinuke stops missiles aimed near it.
 
-You think slower than the game runs. Queue long, use repeat on factories, and leave routine to groups with standing orders (set_group): claim_metal with staticmex and balance_economy (power energysolar, build_power staticcon) for spare constructors, rebuild and reclaim for another, an army with join_from your factory, avoid_guns, retreat to a staticcon, and defend or attack_when_gathered with repeat.]]
+You think slower than the game runs. Queue long, use repeat on factories, and leave routine to groups with standing orders (set_group): claim_metal with staticmex and balance_economy (power energysolar, build_power staticcon) for spare constructors, rebuild and reclaim for another, an army with join_from your factory, avoid_guns, retreat and withdraw to a staticcon, and defend or attack_when_gathered with repeat.]]
 
 local Guide = {}
 

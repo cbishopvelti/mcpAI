@@ -109,6 +109,7 @@ function Construction.GetFree(troops, canDo)
 			canDo(unitType)
 			and not unitType.isFactory
 			and not member.retreat
+			and not member.withdraw
 			and not troops.isTaken[unitID]
 			and troops.isIdle(unitID)
 		then

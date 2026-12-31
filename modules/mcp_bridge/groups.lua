@@ -15,7 +15,7 @@ local NO_ORDER = "none"
 -- Each has all of the group go somewhere, so a group can have only one.
 local POSTS = { "defend", "attack_when_gathered", "scout" }
 -- The standing orders that a group keeps while a script commands it.
-local BESIDE_SCRIPTS = { retreat = true, avoid_guns = true, stay_within = true }
+local BESIDE_SCRIPTS = { retreat = true, withdraw = true, avoid_guns = true, stay_within = true }
 -- After its direct order a unit stays idle for so long before the group has it back, so that another order can follow.
 local RETURN_FRAMES = 5 * Game.gameSpeed
 -- A person may have put it there on purpose, and is slower.
@@ -36,6 +36,8 @@ local KINDS, SEQUENCE = StandingOrders.KINDS, StandingOrders.SEQUENCE
 ---@class McpGroupsCallbacks
 ---@field isIdle fun(unitID: UnitID): boolean
 ---@field record fun(event: table)
+---@field findFront fun(unitIDs: UnitID[]): number?, number?
+---@field assess fun(unitIDs: UnitID[], x: number, z: number, areAllThere: boolean?): McpOdds
 ---@field onReturned fun(group: string, unitIDs: UnitID[]) called when a group with a script has units back, or gets more
 
 ---@class McpGroups
@@ -140,6 +142,12 @@ function Groups:getTroops(group)
 		orders = group.orders,
 		isTaken = {},
 		isIdle = self.callbacks.isIdle,
+		findFront = self.callbacks.findFront,
+		assess = self.callbacks.assess,
+		tell = function(event)
+			event.group = group.name
+			self.callbacks.record(event)
+		end,
 		command = function(unitIDs, commandID, params, isQueued)
 			Spring.SendLuaRulesMsg(OrderMessage.Encode({
 				teamID = self.teamID,
@@ -237,7 +245,7 @@ function Groups:takeBack(group)
 			direct.idleFrame = direct.idleFrame or frame
 			if frame - direct.idleFrame >= (direct.isByPerson and RETURN_FRAMES_PERSON or RETURN_FRAMES) then
 				Troops.TakeBack(member)
-				if not member.retreat then
+				if not member.retreat and not member.withdraw then
 					returned[#returned + 1] = unitID
 				end
 			end
@@ -275,6 +283,24 @@ function Groups:tick()
 			if group.orders[kind] then
 				KINDS[kind].tick(troops, group.orders[kind])
 			end
+		end
+	end
+end
+
+---@return boolean whether watchFronts has something to do
+function Groups:hasFronts()
+	return table.any(self.groups, function(group)
+		return group.orders.withdraw ~= nil
+	end)
+end
+
+---To be called between the seconds, because an army that runs into a stronger one loses much of its worth in each.
+function Groups:watchFronts()
+	for _, name in ipairs(table.sortedKeys(self.groups)) do
+		local group = self.groups[name]
+		if group.orders.withdraw then
+			self:prune(group)
+			KINDS.withdraw.tick(self:getTroops(group), group.orders.withdraw)
 		end
 	end
 end
@@ -390,6 +416,9 @@ function Groups:onDirectOrder(unitIDs, isByPerson)
 			if member.retreat then
 				member.retreat = "overruled"
 			end
+			if member.withdraw then
+				member.withdraw = "overruled"
+			end
 			if hasUseFor(group, member) then
 				interrupted[group.name] = true
 			end
@@ -404,6 +433,13 @@ end
 function Groups:isScripted(unitID)
 	local group = self.groupByUnitID[unitID]
 	return group ~= nil and group.isScripted == true
+end
+
+---@param unitID UnitID
+---@return string? name of its group
+function Groups:getName(unitID)
+	local group = self.groupByUnitID[unitID]
+	return group and group.name
 end
 
 ---Whether a unit without orders is where its group wants it, or about to be sent there.
@@ -425,25 +461,32 @@ function Groups:isStandingBy(unitID)
 	return false
 end
 
----The members that an order to the whole group reaches: all but those that retreat.
+---The members that an order to the whole group reaches: all but those that retreat or withdraw.
 ---@param name any
+---@param withWithdrawing boolean? takes those that withdraw too
 ---@return UnitID[]? unitIDs
 ---@return integer|string retreatingOrErr
-function Groups:getOrderable(name)
+function Groups:getOrderable(name, withWithdrawing)
 	local group = self.groups[name]
 	if not group then
 		return nil, getMissingText(name)
 	end
 	self:prune(group)
-	local unitIDs, retreating = {}, 0
+	local unitIDs, retreating, isWithdrawing = {}, 0, false
 	for _, unitID in ipairs(table.sortedKeys(group.members)) do
-		if group.members[unitID].retreat == "away" then
+		local member = group.members[unitID]
+		local withdraws = member.withdraw == "away" and not withWithdrawing
+		isWithdrawing = isWithdrawing or withdraws
+		if member.retreat == "away" or withdraws then
 			retreating = retreating + 1
 		else
 			unitIDs[#unitIDs + 1] = unitID
 		end
 	end
 	if not unitIDs[1] then
+		if isWithdrawing then
+			return nil, name .. " withdraws from stronger enemies. To send it anyway, give unit_ids, or cancel withdraw"
+		end
 		return nil,
 			retreating > 0 and string.format("All %d units of %s are retreating", retreating, name) or string.format(
 				"The group %s has no units",
@@ -453,7 +496,7 @@ function Groups:getOrderable(name)
 	return unitIDs, retreating
 end
 
----The members that a script may command: all but those that retreat, turn back from a gun, or carry out a direct order.
+---The members that a script may command: all but those that retreat, withdraw, turn back from a gun, or carry out a direct order.
 ---@param name string
 ---@return UnitID[]
 function Groups:getScripted(name)
@@ -463,7 +506,8 @@ function Groups:getScripted(name)
 		for _, unitID in ipairs(table.sortedKeys(group.members)) do
 			local member = group.members[unitID]
 			local isTurningBack = (member.heldBy or member.turnedBackFrame) and not self.callbacks.isIdle(unitID)
-			if self:isOwnUnit(unitID) and not member.retreat and not member.direct and not isTurningBack then
+			local isLeaving = member.retreat or member.withdraw or isTurningBack
+			if self:isOwnUnit(unitID) and not isLeaving and not member.direct then
 				unitIDs[#unitIDs + 1] = unitID
 			end
 		end

@@ -104,7 +104,7 @@ A silo{silo} can end a base from anywhere, but an anti-nuke{antinuke} stops each
 DEFEND
 Keep a group at each way in, not all in the middle. Put a turret or two at outer extractors, anti-air at home before enemy bombers come, and your commander behind the front (stay_within): it fights well early, and is a target later.
 
-The game outruns you. Queue long, use repeat on factories, and leave routine to groups with standing orders (set_group). Early: claim_metal and balance_economy for one spare constructor, rebuild and reclaim for another, an army with join_from your factory, avoid_guns, retreat to your construction turrets, and defend or attack_when_gathered with repeat. Later a plane with scout.]]
+The game outruns you. Queue long, use repeat on factories, and leave routine to groups with standing orders (set_group): claim_metal and balance_economy for one spare constructor, rebuild and reclaim for another, an army with join_from your factory, avoid_guns, retreat and withdraw to your construction turrets, and defend or attack_when_gathered with repeat. Later a plane with scout.]]
 
 local Guide = {}
 
