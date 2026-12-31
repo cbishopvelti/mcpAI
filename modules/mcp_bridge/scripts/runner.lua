@@ -37,12 +37,17 @@ local EVENTS = {
 local MAX_REPEATED = 20
 local CAN_REPEAT = { move = true, fight = true, patrol = true, guard = true, attack = true }
 
--- What a script orders is no direct order, which would take the units from it.
-local NO_GROUPS = {
-	onDirectOrder = function()
-		return {}
-	end,
-} --[[@as McpGroups]]
+---The client's groups as the orders of a script see them: such an order is no direct one, which would take the units from
+---the script. All else is the groups' own, such as how far a unit may go.
+---@param groups McpGroups
+---@return McpGroups
+local function getGroupsForOrders(groups)
+	return setmetatable({
+		onDirectOrder = function()
+			return {}
+		end,
+	}, { __index = groups }) --[[@as McpGroups]]
+end
 
 ---@class McpScriptsLibrary how the scripts of all clients are kept, in LuaUI
 ---@field get fun(name: string): McpLibraryScript?
@@ -73,6 +78,7 @@ local NO_GROUPS = {
 ---@class McpScripts
 ---@field private teamID TeamID
 ---@field private groups McpGroups
+---@field private groupsForOrders McpGroups
 ---@field private record fun(event: table)
 ---@field private library McpScriptsLibrary
 ---@field private byGroup table<string, McpScript>
@@ -90,6 +96,7 @@ function Scripts.new(teamID, groups, library)
 	return setmetatable({
 		teamID = teamID,
 		groups = groups,
+		groupsForOrders = getGroupsForOrders(groups),
 		library = library,
 		byGroup = {},
 		usedNames = {},
@@ -195,7 +202,7 @@ function Scripts:onReturned(group, unitIDs)
 				copies[i].unit_ids = { unitID }
 			end
 			-- it may fail, such as when the target is dead
-			Orders.give_orders(self.teamID, { orders = copies }, NO_GROUPS)
+			Orders.give_orders(self.teamID, { orders = copies }, self.groupsForOrders)
 		end
 	end
 end
@@ -229,7 +236,7 @@ function Scripts:giveOrders(script, orders)
 		copies[i], isForAll[i] = copy, order.unit_ids == nil
 	end
 	script.orders = script.orders + #copies
-	local answer, err = Orders.give_orders(self.teamID, { orders = copies }, NO_GROUPS)
+	local answer, err = Orders.give_orders(self.teamID, { orders = copies }, self.groupsForOrders)
 	if not answer then
 		return nil, err
 	end
