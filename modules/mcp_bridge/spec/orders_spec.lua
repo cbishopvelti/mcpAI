@@ -35,6 +35,7 @@ local WANT_CLOAK, STOP_PRODUCTION = 37382, 37383
 describe("MCP bridge orders", function()
 	local orders ---@type table<string, fun(teamID: integer, params: table): table?, string?>
 	local OrderMessage ---@type table
+	local firstProduction ---@type table
 	local given ---@type table[]
 	local units ---@type table<integer, { team: integer, def: integer }>
 	local blocked, frame, isBuilding ---@type boolean, integer, boolean
@@ -85,8 +86,15 @@ describe("MCP bridge orders", function()
 				},
 			},
 			UnitDefs = {
-				[BUILDER] = { buildOptions = { SOLAR } },
-				[FACTORY] = { buildOptions = { TANK }, isFactory = true },
+				[BUILDER] = { buildOptions = { SOLAR, FACTORY } },
+				[FACTORY] = {
+					name = "armvp",
+					buildOptions = { TANK },
+					isFactory = true,
+					xsize = 4,
+					zsize = 4,
+					customParams = {},
+				},
 				[SOLAR] = {
 					name = "armsolar",
 					buildOptions = {},
@@ -116,7 +124,7 @@ describe("MCP bridge orders", function()
 					end,
 				},
 			},
-			UnitDefNames = { armsolar = { id = SOLAR }, armstump = { id = TANK } },
+			UnitDefNames = { armsolar = { id = SOLAR }, armstump = { id = TANK }, armvp = { id = FACTORY } },
 			Spring = {
 				GetGameFrame = function()
 					return frame
@@ -169,6 +177,7 @@ describe("MCP bridge orders", function()
 		})
 		OrderMessage = SpecEnv.include(env, "modules/mcp_bridge/order_message.lua")
 		orders = SpecEnv.include(env, "modules/mcp_bridge/orders.lua")
+		firstProduction = SpecEnv.include(env, "modules/mcp_bridge/first_production.lua")
 	end)
 
 	local function give(order)
@@ -307,6 +316,27 @@ describe("MCP bridge orders", function()
 				assert.is_true(distance >= 32)
 			end
 		end
+	end)
+
+	it("notes what a new factory is to make, and refuses what it cannot", function()
+		local function order(name, produce)
+			return give({ unit_ids = { 11 }, command = "build", name = name, x = 160, z = 160, then_produce = produce })
+		end
+		local result = order("armvp", { { name = "armstump", count = 5 }, { name = "armstump" } })
+		assert.is_true(result.ok)
+		local x, z = unpack(result.places[1])
+		assert.same(
+			{ { name = "armstump", count = 5 }, { name = "armstump", count = 1 } },
+			firstProduction.Take(MY_TEAM, "armvp", x, z)
+		)
+		assert.is_true(order("armvp", { { name = "armstump" } }).ok)
+		assert.is_true(order("armvp").ok)
+		assert.is_nil(firstProduction.Take(MY_TEAM, "armvp", x, z))
+
+		assert.matches("no factory", order("armsolar", { { name = "armstump" } }).error)
+		assert.matches("cannot produce armsolar", order("armvp", { { name = "armsolar" } }).error)
+		assert.matches("count must be", order("armvp", { { name = "armstump", count = 0 } }).error)
+		assert.matches("then_produce must be", order("armvp", {}).error)
 	end)
 
 	it("builds as many as fit", function()

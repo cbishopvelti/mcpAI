@@ -219,10 +219,14 @@ describe("MCP Listener widget", function()
 	describe("handing out teams", function()
 		it("gives each client an Inactive AI, and leaves the player's own to the player", function()
 			start()
-			assert.same(
-				{ type = "seat", team_id = RED, team_name = "Red", role = "ai", instructions = "Rush." },
-				(connect(1))
-			)
+			assert.same({
+				type = "seat",
+				team_id = RED,
+				team_name = "Red",
+				role = "ai",
+				instructions = "Rush.",
+				starting = true,
+			}, (connect(1)))
 			assert.equal(BLUE, connect(2).team_id)
 			local seat = connect(3)
 			assert.is_nil(seat.team_id)

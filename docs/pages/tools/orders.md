@@ -13,7 +13,8 @@ One tool gives every command to units, with up to 100 orders in a call.
 
 ??? example "The first orders of a match"
 
-    The commander builds three extractors, four wind turbines and a vehicle plant, one after another. The fourth order names a unit
+    The commander builds three extractors, four wind turbines and a vehicle plant, one after another. The plant starts on two
+    construction vehicles as soon as it is finished. The fourth order names a unit
     that does not exist.
 
     ```json
@@ -21,7 +22,7 @@ One tool gives every command to units, with up to 100 orders in a call.
       "orders": [
         { "unit_ids": [1680], "command": "build", "name": "armmex", "x": 710, "z": 7109, "count": 3, "radius": 1500 },
         { "unit_ids": [1680], "command": "build", "name": "armwin", "x": 510, "z": 7109, "count": 4, "queue": true },
-        { "unit_ids": [1680], "command": "build", "name": "armvp", "x": 1010, "z": 7109, "queue": true },
+        { "unit_ids": [1680], "command": "build", "name": "armvp", "x": 1010, "z": 7109, "queue": true, "then_produce": [{ "name": "armcv", "count": 2 }] },
         { "unit_ids": [999999], "command": "stop" }
       ]
     }

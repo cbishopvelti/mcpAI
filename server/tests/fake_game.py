@@ -11,18 +11,18 @@ def free_port():
         return probe.getsockname()[1]
 
 
-def update(*events, reason="schedule", time=0, dropped=0):
+def update(*events, reason="schedule", time=0, dropped=0, **more):
     return {
         "type": "update",
         "reason": reason,
         "summary": {"time": time},
         "events": [{"event": event} for event in events],
         "dropped_events": dropped,
-    }
+    } | more
 
 
-def seat(team_id):
-    return {"type": "seat", "team_id": team_id, "team_name": f"Team {team_id}"}
+def seat(team_id, **more):
+    return {"type": "seat", "team_id": team_id, "team_name": f"Team {team_id}"} | more
 
 
 def told(team_id):

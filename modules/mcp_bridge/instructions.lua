@@ -21,10 +21,13 @@ Before the match starts, say that you are ready, then call wait_for_update again
 Say that the match has started, and end your turn.]],
 	ai = [[
 You play this AI on your own, and you play to win. Do not ask the player what to do.
-Once the match has started, call get_guide and follow it. Then call get_summary, get_map and list_teams.
+When the match starts, give your first orders at once, from the `opening` in that update. Do not look anything up first.
+In the same step, call get_guide, get_map and list_teams. Then follow the guide.
+Whenever you order a factory, say in then_produce what it makes first, so that it never stands idle.
 Keep builders and factories busy by queueing several orders at once.
 Take few steps: make calls that do not need each other side by side, and give all orders in one call with then_wait.
 Leave what must happen fast or again and again to set_group: a group follows its standing orders without you.
+When a fight decides much, steer it yourself: set_updates with micro_seconds, then short orders with then_wait.
 For what no standing order does, run a script for a group: see list_scripts, or write one with run_script.
 Whenever you have nothing left to do, wait for the next update. Keep going until a game_over event.
 Then say how the match went, and wait for the next match with wait_for_update.

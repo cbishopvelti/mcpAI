@@ -59,6 +59,8 @@ MCP client  <-- stdio -->  server  ---- TCP, 127.0.0.1 -->  widget (LuaUI)  <-->
 | `instructions.lua` | What each client is for, as the player wrote it |
 | `kept_state.lua` | What a saved game keeps of a client's groups, scripts and settings |
 | `snapshot.lua` | Turns tables into text and back, for that |
+| `opening.lua` | What a client needs for its first orders |
+| `first_production.lua` | What new factories are to make first |
 | `areas.lua` | Gathers units and features into areas |
 | `factory_exits.lua` | Finds factories with a unit that does not get out |
 | `updates.lua` | When an update is sent, and the events it carries |
@@ -123,7 +125,7 @@ team get none, because they need no LLM.
 
 UTF-8 JSON, one object per line (`\n`), at most 1 MiB per line. The widget listens on `127.0.0.1:51235`; the port is
 `BAR_MCP_PORT` for the server and the `MCPBridgePort` engine config value for the widget. Any number of servers connect
-to that one port, and each tries again every 2 seconds while there is no game.
+to that one port, and each tries again every half second while there is no game.
 
 ### Connecting
 
@@ -146,13 +148,16 @@ Follows every `welcome`, and comes again whenever the player changes the client'
 has no team, and `reason` says why.
 
 ```json
-{"type":"seat","team_id":1,"team_name":"Red","role":"ai","instructions":"You play this AI on your own..."}
+{"type":"seat","team_id":1,"team_name":"Red","role":"ai","starting":true,"instructions":"You play this AI on your own..."}
 {"type":"seat","reason":"The player has not given you a team yet"}
 {"type":"seat","reason":"The player picked you to play as \"Red(1)\", on Team 2. ...","lobby":{"role":"ai","name":"Red(1)","team":2,"faction":"Random","map":"Supreme Isthmus v2.1","players":[{"name":"Player","team":1,"faction":"Armada","is_ai":false}]}}
 ```
 
 In a match that comes from a saved game, a `seat` with a team has `loaded`: `id`, another each time that a game is loaded,
 and `time`, the game seconds from which it goes on. The server then drops the updates it still holds, and tells the LLM.
+
+`starting` is `true` until the match has run for a minute, so while the client may still expect `game_start`. The server then waits up to 3 seconds for the first update before it
+tells the LLM of its team, so that both come in one step.
 
 `role` is `ai`, or `helper` for the player's own team, and `instructions` is what the player wants the client to do. Before a
 match they are in `lobby`, which comes only then. `team` is the side as the
@@ -190,8 +195,14 @@ channel sends none, because its LLM makes calls only when it has something to do
 `reason` is `schedule` or `event`. `summary` is the `get_summary` result. `events` holds everything since the previous
 update, oldest first, capped at 200; `dropped_events` counts what the cap discarded.
 
+The update with `game_start` also has `opening`, so that the LLM can give its first orders without asking anything:
+`builders` (each `unit_id`, `name`, `x`, `z`, `build_options`), `metal_spots` (the 8 nearest free ones, as `[x, z]`, absent where
+metal is everywhere and `metal_map` is true), `wind_min` and `wind_max`. The server leaves it out for a helper.
+
 An update is sent when `interval_seconds` of game time have passed, or when an event named in `wake_on` happens and
-`min_gap_seconds` have passed since the last update. A paused game sends none, except for `game_over`.
+`min_gap_seconds` have passed since the last update. The first `under_attack` or `unit_destroyed` of a fight does not wait for that gap. A fight ends after 30 seconds without a hit within
+1500 elmos. `game_start` does not wait either, and neither does the `unit_idle` of a factory that was finished with nothing to make.
+A client that gets its team in the first minute hears `game_start` then. A paused game sends none, except for `game_over`.
 
 Every event has `event`, `frame`, and `time` (game seconds). Events in
 the same area merge until they are sent, and `count` says how many there were.
@@ -218,7 +229,7 @@ the same area merge until they are sent, and `count` says how many there were.
 | `missile_ready` | `unit_id`, `name`, `ready` (count): a unit has built a missile that is launched by order |
 | `missile_launched` | `unit_id`, `name`, `target_x`, `target_z`, `ready` (those left) |
 | `missile_result` | `unit_id`, `name`, `result` (`landed` or `intercepted`), `x`, `z` where it ended, `destroyed` (`{name: count}`, what the team saw it destroy) |
-| `enemy_nuke_launched` | `count`. No place, as the game tells the player only of the launch. Goes around `min_gap_seconds`, like `missile_result` |
+| `enemy_nuke_launched` | `count`. No place, as the game tells the player only of the launch. Goes around `min_gap_seconds`, like `game_start` and `missile_result` |
 | `enemy_nuke_result` | `result`, `x`, `z`, `destroyed`: only when the team saw where it ended |
 
 `attackers` lists up to 10 enemies that did it, each with `unit_id`, `name`, `x` and `z`, and is left out when there are
@@ -284,7 +295,7 @@ estimates without a source.
 | `set_group` | `group`, `add`, `remove`, `join_from`, `join_kind`, `retreat`, `attack_when_gathered`, `defend`, `scout`, `avoid_guns`, `balance_economy`, `rebuild`, `claim_metal`, `reclaim`, `cancel`, `disband` | The group, as [below](#groups-and-standing-orders), and `skipped` for the IDs in `add` that are dead or not the team's |
 | `run_script` | `group`, `name`, `code` (Lua, up to 16000 characters; without it, the script `name` of the library runs), `description`, `args` (an object) | `group`, `script`, `not_saved` (why, if the library could not keep it), `state` (`running` or `ended`), `problem`. An error, with the line, when the script fails before its first pause. See [below](#scripts) |
 | `stop_script` | `group` | `group`, `state` (`stopped`) |
-| `set_updates` | `interval_seconds` (5 to 600), `min_gap_seconds` (1 to 120), `wake_on` (event names); each optional | The settings now in force |
+| `set_updates` | `interval_seconds` (5 to 600), `min_gap_seconds` (1 to 120), `wake_on` (event names), `micro_seconds` (0 to 300: for that long, an interval of 5 and a gap of 1, then as before); each optional | The settings now in force |
 | `set_game_speed` | `speed` (0.1 to 20), `paused` (boolean); each optional | `requested`, the params as applied. Refused while more than one client has a team, or the client plays another team than the local player's while that player is in the game |
 
 An order is `{"unit_ids": [..], "command": "..", "queue": false}` plus the fields its command needs. `group`, a name,
@@ -301,7 +312,7 @@ that order. Units that are dead or not the team's are skipped, and the order fai
 | `reclaim` | `target_id`, `feature_id`, or `x`, `z`, `radius` |
 | `resurrect` | `feature_id`, or `x`, `z`, `radius` |
 | `unload` | `x`, `z`, `radius` (default 100) |
-| `build` | `name`, `x`, `z`, `facing` (default 0), `count` (default 1, max 20), `radius` (default 600, max 2000). Each building goes to the nearest legal place within `radius`, as `find_build_position` gives it. With `count` the units build one after another, and fewer when no more fit |
+| `build` | `name`, `x`, `z`, `facing` (default 0), `count` (default 1, max 20), `radius` (default 600, max 2000). Each building goes to the nearest legal place within `radius`, as `find_build_position` gives it. With `count` the units build one after another, and fewer when no more fit. A factory takes `then_produce`, a list of 1 to 20 `{"name", "count"}` (`count` default 1, max 100), which goes into its queue as soon as it is finished |
 | `produce` | `name`, `count` (default 1, max 100), `first` (default false): factories. Appended, or with `first` put behind the unit under construction and made once |
 | `dgun` | `target_id`, or `x`, `z`. Refused for units without such a weapon |
 | `stockpile` | `count`, from 0 to the limit of the unit type: how many missiles each unit keeps. As a state, it leaves the queue alone |
