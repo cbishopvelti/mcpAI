@@ -89,6 +89,12 @@ def test_a_unit_with_orders_by_now_is_not_reported_idle():
     assert read(summary, None, *idle)["events"][0]["units"] == {"armck": [2]}
 
 
+def test_an_army_without_orders_is_reported_with_its_ids():
+    idle = [event("army_idle", name="armpw", unit_id=n) for n in (1, 2)]
+    summary = {"idle_builders": [], "idle_factories": []}
+    assert read(summary, None, *idle)["events"][0]["units"] == {"armpw": [1, 2]}
+
+
 def test_attackers_are_grouped_by_type():
     def attacker(unit_id, name, x):
         return {"unit_id": unit_id, "name": name, "x": x, "z": 10}
