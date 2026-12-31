@@ -33,11 +33,15 @@ describe("MCP Bridge gadget", function()
 	local loadTold ---@type McpLoad?
 	local rulesParams ---@type table<string, string?> of all teams, as a saved game keeps them
 	local receive ---@type function
+	local threats ---@type table<integer, table[]> by team, what its commander watch finds next
+	local employed ---@type integer[] teams whose turrets were told to look for work
+	local madeRoom ---@type integer[]
 	local registered ---@type integer? which commands UnitCommand hears of
 
 	local function start(isSynced)
 		gadget, callins, syncActions, stockpileTargets, toUnsynced = {}, {}, {}, {}, {}
 		library, records, runningShown, stops = {}, {}, {}, {}
+		threats, employed, madeRoom = {}, {}, {}
 		env = SpecEnv.new({
 			gadget = gadget,
 			gadgetHandler = {
@@ -176,6 +180,38 @@ describe("MCP Bridge gadget", function()
 					end,
 					NeedsOrders = function(unitDefID)
 						return unitDefID == BUILDER or unitDefID == FACTORY
+					end,
+				},
+				["modules/mcp_bridge/enemy_groups.lua"] = {
+					new = function(teamID)
+						return {
+							look = function()
+								assert.equal(teamID, readAs)
+							end,
+							getVisible = function() end,
+							describe = function()
+								return { { metal = teamID } }
+							end,
+						}
+					end,
+				},
+				["modules/mcp_bridge/commander_watch.lua"] = {
+					new = function(teamID)
+						return {
+							check = function()
+								local found = threats[teamID] or {}
+								threats[teamID] = nil
+								return found
+							end,
+						}
+					end,
+				},
+				["modules/mcp_bridge/turrets.lua"] = {
+					Employ = function(teamID)
+						employed[#employed + 1] = teamID
+					end,
+					MakeRoom = function(unitID)
+						madeRoom[#madeRoom + 1] = unitID
 					end,
 				},
 				["common/stateCommandIDs.lua"] = { [FIRE_STATE] = true },
@@ -361,7 +397,8 @@ describe("MCP Bridge gadget", function()
 				requests[id] = { clientID = 52, teamID = BLUE, id = id, method = method, params = {} }
 			end
 			gadget:Update()
-			local summary = { team_id = BLUE, readAs = BLUE, idle_builders = { 11 } }
+			local summary =
+				{ team_id = BLUE, readAs = BLUE, idle_builders = { 11 }, enemy_groups = { { metal = BLUE } } }
 			assert.same({
 				clientID = 52,
 				message = { type = "response", id = 1, ok = true, result = summary },
@@ -464,6 +501,29 @@ describe("MCP Bridge gadget", function()
 			seats = nil -- LuaUI is gone
 			gadget:Update()
 			assert.is_false(callins.UnitDamaged)
+		end)
+
+		it("tells a client at once that its commander is in danger", function()
+			start(false)
+			gadget:Update()
+			frame = 990
+			gadget:GameFrame(990)
+			delivered = {}
+			frame = 1020
+			threats[RED] = { { event = "commander_threatened", unit_id = 11, enemy_metal = 1820 } }
+			gadget:GameFrame(1020)
+			assert.equal(1, #delivered)
+			assert.equal(51, delivered[1].clientID)
+			assert.equal(1820, delivered[1].message.events[1].enemy_metal)
+			assert.same({ { metal = RED } }, delivered[1].message.summary.enemy_groups)
+		end)
+
+		it("keeps the turrets of AIs at work, and leaves the player's own to the game", function()
+			start(false)
+			seats = { { seatID = 1, teamID = RED, clientID = 51 }, { seatID = 2, teamID = HUMAN_TEAM, clientID = 52 } }
+			gadget:Update()
+			gadget:GameFrame(30)
+			assert.same({ RED }, employed)
 		end)
 
 		it("tells each team only its own events, and those of enemies that it sees", function()
@@ -979,6 +1039,7 @@ describe("MCP Bridge gadget", function()
 
 		it("gives an order to the units that the team still has", function()
 			assert.same({ { 11, 12 }, 10, { 1, 2, 3 }, { "shift" } }, send(0, "mcp_order|1|10|shift|11,12,21,99|1,2,3"))
+			assert.same({ 11, 12 }, madeRoom)
 			assert.is_nil(send(0, "mcp_order|1|10|shift|21|1,2,3"))
 		end)
 

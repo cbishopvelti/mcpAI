@@ -153,13 +153,26 @@ in place of the single `unit_id` and `name`, and `under_attack` has `hits` in pl
 
 `attackers` lists the enemies that did it, as far as the team can tell. `unknown_attacker` says that there were others.
 
-By default these send an update at once: `game_start`, `game_over`, `under_attack`, `unit_idle`, `unit_destroyed`,
+By default these send an update at once: `game_start`, `game_over`, `under_attack`, `commander_threatened`, `unit_idle`, `unit_destroyed`,
 `factory_blocked`, `standing_order_ended`, `group_empty`, and all about scripts, missiles and nukes. Unarmed buildings have to
 be hit three times. The others wait for the next update. Two updates are at least 20 seconds apart, except for the start of the
-match, a new fight, a new factory with nothing to make, and news of nukes. The hits that follow in the same fight wait for the 20 seconds.
+match, a new fight, a threatened commander, a new factory with nothing to make, and news of nukes. The hits that follow in the same fight wait for the 20 seconds.
 
 When a fight decides much, the AI can steer it closely: with `micro_seconds` in [`set_updates`](#set_updates), updates come 1 second after an
 event and every 5 seconds without one, until that time is over. This costs more tokens, so it is meant for the moments that matter.
+
+??? example "Enemies on their way to the commander"
+
+    ```json
+    {
+      "event": "commander_threatened", "time": 36,
+      "unit_id": 11555, "name": "armcom", "x": 7389, "z": 5325, "health": 1,
+      "enemies": { "corthud": 13 }, "enemy_metal": 1820,
+      "distance": 934, "enemy_x": 6437, "enemy_z": 5344
+    }
+    ```
+
+{{ section modules/mcp_bridge/README.md # Commanders under threat }}
 
 ??? example "An attack on an extractor"
 

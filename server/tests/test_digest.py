@@ -22,6 +22,13 @@ def test_the_first_update_has_the_whole_summary():
     assert read(summary) == {"reason": "event", "summary": summary, "events": []}
 
 
+def test_enemy_groups_come_when_they_change_and_as_none_when_they_are_gone():
+    group = {"x": 6950, "z": 5300, "units": {"corthud": 13}, "metal": 1820, "heading": "E", "speed": 45}
+    assert read({"enemy_groups": [group]}, {"enemy_groups": []})["changes"] == {"enemy_groups": [group]}
+    assert read({"enemy_groups": []}, {"enemy_groups": [group]})["changes"] == {"enemy_groups": []}
+    assert read({"enemy_groups": [group]}, {"enemy_groups": [group]})["changes"] == {}
+
+
 def test_later_updates_have_only_what_changed():
     before = {"time": 7, "frame": 210, "paused": False, "own_units": {"armcom": 1, "armpw": 4}, "visible_enemies": []}
     now = before | {"time": 9, "frame": 270, "own_units": {"armcom": 1, "armck": 2}, "visible_enemies": {"corak": 1}}

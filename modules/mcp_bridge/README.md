@@ -63,6 +63,9 @@ MCP client  <-- stdio -->  server  ---- TCP, 127.0.0.1 -->  widget (LuaUI)  <-->
 | `planned_opening.lua` | The opening that a client plans before the match |
 | `first_production.lua` | What new factories are to make first |
 | `areas.lua` | Gathers units and features into areas |
+| `enemy_groups.lua` | Follows the enemies in sight or on radar, for `enemy_groups` of `get_summary` |
+| `commander_watch.lua` | Notices enemies that come for a commander |
+| `turrets.lua` | Keeps construction turrets at work |
 | `factory_exits.lua` | Finds factories with a unit that does not get out |
 | `updates.lua` | When an update is sent, and the events it carries |
 
@@ -217,6 +220,7 @@ the same area merge until they are sent, and `count` says how many there were.
 | `unit_idle` | `unit_id`, `name`, `x`, `z`: a builder or factory with an empty queue. Left out if it has orders again |
 | `factory_blocked` | `unit_id`, `name`, `x`, `z`, `blocked_by` (`unit_id`, `name`): a unit has stood in the factory for 10 seconds. Sent once for each such unit |
 | `under_attack` | `x`, `z`, `count`, `names`, `attackers`, `unknown_attacker`: own units damaged near a point |
+| `commander_threatened` | `unit_id`, `name`, `x`, `z`, `health` (0 to 1) of the commander, and, unless it only loses health to something unseen, `enemies` (`{name: count}`), `enemy_metal`, `distance` to the nearest, `enemy_x`, `enemy_z` (their centre): see [below](#commanders-under-threat). Goes around `min_gap_seconds` |
 | `enemy_spotted` | `unit_id`, `name`, `x`, `z`, `count`: not one that was in sight less than 3 minutes before, and a building only once |
 | `enemy_destroyed` | `unit_id`, `name`, `x`, `z`, `count`: only when the team could see it |
 | `resource_low` | `resource`: `metal` or `energy` has run out |
@@ -239,7 +243,7 @@ there were others.
 
 The server shortens updates for the LLM: see its [README](../../server/README.md#updates).
 
-Defaults: `interval_seconds` 60, `min_gap_seconds` 20, `wake_on` `game_start`, `game_over`, `under_attack`,
+Defaults: `interval_seconds` 60, `min_gap_seconds` 20, `wake_on` `game_start`, `game_over`, `under_attack`, `commander_threatened`,
 `unit_idle`, `unit_destroyed`, `factory_blocked`, `standing_order_ended`, `group_empty`, and the script, missile and nuke events. An `under_attack` that hit only unarmed buildings and economy wakes from
 its third hit on.
 
@@ -252,13 +256,14 @@ and other non-integers to at most 2 decimals.
 
 A unit has one `kind`: `factory`; `economy`, a building that makes energy or metal; `builder`, commanders and
 construction turrets included; `combat`, anything else that is armed or moves; or `building`, the rest. Construction
-turrets find their own work, so they are never reported idle.
+turrets are never reported idle, because the gadget has those without orders help to build, repair and reclaim what is
+in their reach. For the player's own team the game's widget does that, unless the player turned it off.
 
 ### Queries
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `get_summary` | | `frame`, `time`, `paused`, `speed`, `started`, `over`, `team_id`, `faction`, `metal` and `energy` (each `current`, `storage`, `income`, `expense`, `pull`), `own_units` (`{name: count}`), `under_construction` (count), `idle_builders` and `idle_factories` (unit ID lists), `visible_enemies` (`{name: count}`, with radar contacts under `unknown`), `remembered_enemies` (`{name: count}`, buildings seen earlier and not visible now), `wind`, `missiles` (`{name: count}` of those ready in the team's launchers and anti-nukes, absent without any) |
+| `get_summary` | | `frame`, `time`, `paused`, `speed`, `started`, `over`, `team_id`, `faction`, `metal` and `energy` (each `current`, `storage`, `income`, `expense`, `pull`), `own_units` (`{name: count}`), `under_construction` (count), `idle_builders` and `idle_factories` (unit ID lists), `visible_enemies` (`{name: count}`, with radar contacts under `unknown`), `remembered_enemies` (`{name: count}`, buildings seen earlier and not visible now), `enemy_groups`, as [below](#enemy-groups), `wind`, `missiles` (`{name: count}` of those ready in the team's launchers and anti-nukes, absent without any) |
 | `get_guide` | | `win_condition` of this match, `guide` (text), `siege_ranges` (the team's own) and `enemy_defence_ranges` (each `{name: range}`, absent while the faction is unknown) |
 | `get_map` | | `name`, `width`, `height`, `min_ground`, `max_ground`, `water` (boolean), `wind_min`, `wind_max`, `tidal`, `start_position` (`x`, `z`), `metal_map` (true where metal is everywhere, and `metal_spots` is empty), `metal_spots` and `geo_spots` (each `[x, z]` pairs under `free`, `own`, `ally` or `enemy`, by who holds the spot; an empty one is absent) |
 | `get_overview` | | `cell` (elmos), `terrain` and `enemies`, as [below](#the-overview) |
@@ -354,6 +359,28 @@ to east. A cell is a square of `cell` elmos, which gives at most 16 along the ma
 `enemies` holds the buildings that the team sees or remembers, and is absent when there are none. Buildings that hit only
 aircraft, or whose weapon must be stocked, such as a missile silo, count as unarmed. The path comes from the game's own path
 finder, as for a player's order.
+
+### Enemy groups
+
+`enemy_groups` has the armed enemies that can move and that the team sees or has on radar, gathered within about 1000 elmos,
+up to 8 groups with the most metal first. It is brought up to date once a second.
+
+| Field | Meaning |
+| --- | --- |
+| `x`, `z` | The centre, to the nearest 50 elmos |
+| `units` | `{name: count}`. `unknown` counts dots on radar, and only those that move, because one that stands may be a building |
+| `metal` | What the known ones cost together, as a measure of strength |
+| `heading`, `speed` | `N`, `NE`, `E` and so on, and elmos per second, over the last 5 to 10 seconds. Left out for a group that stands, or has just come into sight |
+
+### Commanders under threat
+
+`commander_threatened` comes when enemies worth 400 metal or more could have one of the team's commanders in range within 15
+seconds, before they fire. For a damaged commander less is enough, in proportion to its health. A moving dot on radar
+counts as 100 metal within 1000 elmos. There is no warning while the team's other armed units within 800 elmos are worth
+more than twice as much, nor for enemies that move away and are out of range. It also comes when a commander loses health
+below half, whoever does it.
+
+The same commander is reported again once the enemies are worth twice as much, or after 15 seconds without a threat.
 
 ### Lists of units
 
