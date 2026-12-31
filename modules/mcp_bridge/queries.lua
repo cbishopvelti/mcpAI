@@ -654,6 +654,8 @@ function queries.get_unit(teamID, params)
 		return unit
 	end
 	unit.missiles = missiles.GetState(unitID)
+	local priority = gameFacts.GetPriority(unitID)
+	unit.priority = priority ~= "normal" and priority or nil
 	unit.orders = getOrders(unitID, getKind(unitDefID) == "factory")
 	local states = Spring.GetUnitStates(unitID)
 	if states then

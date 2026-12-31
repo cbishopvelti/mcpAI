@@ -79,6 +79,23 @@ function GameFacts.GetMetalMake(unitDef, worth)
 	return unitDef.metalMake + capacity * efficiency
 end
 
+-- The game has no more than low and high, and high is what every builder starts with.
+GameFacts.PRIORITIES = { low = 0, normal = 1 }
+
+---Whether the game lets the unit's work wait for that of others.
+---@param _unitID UnitID
+---@param unitDef UnitDef
+---@return boolean
+function GameFacts.HasPriority(_unitID, unitDef)
+	return (unitDef.canAssist and unitDef.buildSpeed > 0) or #unitDef.buildOptions > 0
+end
+
+---@param unitID UnitID
+---@return "low"|"normal"|"high"
+function GameFacts.GetPriority(unitID)
+	return Spring.GetUnitRulesParam(unitID, "builderPriority") == GameFacts.PRIORITIES.low and "low" or "normal"
+end
+
 ---@param targets table<string, boolean> categories that a weapon may fire at
 ---@return boolean
 function GameFacts.HitsAircraft(targets)

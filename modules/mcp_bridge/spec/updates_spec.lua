@@ -249,16 +249,21 @@ describe("MCP bridge updates", function()
 	end)
 
 	it("reports a resource once until it has recovered", function()
-		for _, current in ipairs({ 0, 5, 0, 50, 0 }) do
-			updates:checkResource("metal", current, 100, 1)
+		local function getDemand()
+			return { armlab = 7 }
 		end
-		updates:checkResource("energy", 100, 100, 1)
+		for _, current in ipairs({ 0, 5, 0, 50, 0 }) do
+			updates:checkResource("metal", current, 100, 1, getDemand)
+		end
+		updates:checkResource("energy", 100, 100, 1, getDemand)
 		updates:send("schedule", 2)
 		local names = {}
 		for i, event in ipairs(sent[1].events) do
 			names[i] = event.event .. " " .. event.resource
 		end
 		assert.same({ "resource_low metal", "resource_low metal", "resource_full energy" }, names)
+		assert.same({ armlab = 7 }, sent[1].events[1].wanted_by)
+		assert.is_nil(sent[1].events[3].wanted_by)
 	end)
 
 	it("changes only the settings it is given", function()

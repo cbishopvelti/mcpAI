@@ -85,7 +85,8 @@ class GetSummary(Params):
     """The state of your team: resources, unit counts by name, idle builders and factories, visible enemies.
 
     `metal` and `energy` have `income`, `expense` and `pull` per second; `pull` over `income` with little in
-    `current` means construction is stalling. `enemy_groups` has the 8 strongest armies in sight or on radar: `units`,
+    `current` means construction is stalling. `demand` has what wants most of them at full speed, for each type that is
+    built (`builds`, with the `builders`) or that `runs`: when short, give the least urgent low `priority`. `enemy_groups` has the 8 strongest armies in sight or on radar: `units`,
     `metal`, what those you know cost, and `heading` and `speed` (elmos per second) of one that moves. `unknown` is a
     moving dot on radar.
     """
@@ -244,9 +245,13 @@ class Order(Params):
         "repeat",
         "on_off",
         "cloak",
+        "priority",
     ]
     queue: Annotated[
         bool | None, Field(description="true adds to the end of the queue; false, the default, replaces the queue")
+    ] = None
+    finish_first: Annotated[
+        bool | None, Field(description="true replaces the queue, but first finishes the building under construction")
     ] = None
     x: X | None = None
     z: Z | None = None
@@ -262,7 +267,7 @@ class Order(Params):
         Field(min_length=1, max_length=20, description="For build of a factory: what it makes as soon as it is finished"),
     ] = None
     state: (
-        Literal["hold_fire", "return_fire", "fire_at_will", "hold_position", "maneuver", "roam"] | None
+        Literal["hold_fire", "return_fire", "fire_at_will", "hold_position", "maneuver", "roam", "low", "normal", "high"] | None
     ) = None
     enabled: bool | None = None
 
@@ -298,12 +303,17 @@ class GiveOrders(ActingParams):
     - fire_state: `state` of hold_fire, return_fire or fire_at_will
     - move_state: `state` of hold_position, maneuver or roam
     - repeat, on_off, cloak: `enabled`
+    - priority: `state` of low or normal, and in Zero-K also high. For builders, construction turrets and factories. When
+      metal or energy is short, low ones get only what the others leave, so give low to what can wait.
 
-    wait and the states, from fire_state to cloak, apply at once and leave the queue alone.
+    wait and the states, from fire_state to priority, apply at once and leave the queue alone.
 
     A missile silo launches with `attack`, as soon as a missile is ready, and once for each order. The result then has
     `launch`: how many are `ready`, how far the next one is, and `covered_by`, the enemy anti-nukes you know of that
     can stop a missile aimed there.
+
+    `abandoned` lists half-built buildings that nobody builds any more because of the order, and that will decay. Unless
+    you meant that, have a builder `repair` its `unit_id`. `finish_first: true` avoids it.
 
     To chain orders for a unit, such as several buildings, set `queue: true` on all but the first. Queueing an order the
     unit already has cancels it. Units that have died are left out, and the result lists them in `skipped`; the others

@@ -1,6 +1,11 @@
 """What the LLM reads of an update and of the results of its orders."""
 
-from bar_mcp.digest import digest_order_results, digest_update, merge_events
+from bar_mcp.digest import (
+    digest_order_results,
+    digest_update,
+    merge_events,
+    needs_attention,
+)
 from bar_mcp.game import Inbox, Seat
 
 
@@ -152,3 +157,12 @@ def test_an_order_tells_where_buildings_go_only_if_that_is_news():
         "done": 3,
         "places": {"2": [[400, 200]], "3": [[96, 200], [160, 200]]},
     }
+
+
+def test_an_unfinished_building_needs_attention_and_a_dead_unit_does_not() -> None:
+    orders = [{"unit_ids": [1, 2], "command": "stop"}]
+    site = {"unit_id": 30, "name": "armsolar", "build_progress": 0.6}
+    left = digest_order_results({"results": [{"ok": True, "units": 2, "abandoned": [site]}]}, orders)
+    assert left == {"done": 0, "others": [{"order": 1, "ok": True, "units": 2, "abandoned": [site]}]}
+    assert needs_attention(left)
+    assert not needs_attention(digest_order_results({"results": [{"ok": True, "units": 1, "skipped": [2]}]}, orders))

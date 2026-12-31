@@ -2,7 +2,8 @@
 -- nothing.
 
 local PREFIX = "mcp_order|"
-local OPTION_NAMES = { shift = true, ctrl = true, alt = true, meta = true }
+-- `finish` is no option of the engine: the synced half has the units finish the building they are at first
+local OPTION_NAMES = { shift = true, ctrl = true, alt = true, meta = true, finish = true }
 
 ---@param text string numbers separated by commas
 ---@return number[]? numbers nil when one of them is not a finite number
