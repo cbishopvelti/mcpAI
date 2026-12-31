@@ -120,6 +120,22 @@ class GetPath(Params):
     z: Z
 
 
+class CompareStrength(Params):
+    """Whether units of yours would win against the known enemies at a place. Call it before you commit to an attack.
+
+    `advantage` compares health, firepower and range: above 1.5 you should win, the higher the fewer you lose; from 0.7 to
+    1.5 it can go either way; below, stay away or bring more. It is left out when nothing there can hurt you. The enemy
+    side has the buildings you remember, and all whose guns reach the place. When `in_sight` is false, there may be troops
+    that you do not see, so scout first. `range` is the longest on each side.
+    """
+
+    x: X
+    z: Z
+    radius: Annotated[float | None, Field(gt=0, le=5000, description="Of the enemies. Default 1000")] = None
+    group: Annotated[str | None, Field(description="Without group and unit_ids: all your armed mobile units")] = None
+    unit_ids: list[int] | None = None
+
+
 class ListTeams(Params):
     """The teams in the game, and which are allies and enemies."""
 
@@ -614,6 +630,7 @@ QUERIES: dict[str, type[Params]] = {
     "get_map": GetMap,
     "get_overview": GetOverview,
     "get_path": GetPath,
+    "compare_strength": CompareStrength,
     "list_teams": ListTeams,
     "list_units": ListUnits,
     "get_unit": GetUnit,
