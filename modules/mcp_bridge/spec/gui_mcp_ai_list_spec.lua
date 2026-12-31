@@ -412,6 +412,25 @@ describe("MCP AI List, the lobby add-on", function()
 		end)
 	end)
 
+	it("opens the scripts from the window of a player or AI, with and without a chat, and goes back there", function()
+		local function openScripts(caption)
+			press("Scripts")
+			assert.is_nil(dialog)
+			scriptsClosed()
+			assert.is_truthy(readDialog():find(caption, 1, true))
+		end
+		choose("Connect a chat...")
+		openScripts("Connect a chat to your own player")
+		press("Close")
+
+		openAiList(1)
+		click("mcp:any")
+		openScripts("Connect a chat to AI over MCP (1)")
+		connect(1, "red", getCode("AI over MCP (1)"))
+		readDialog()
+		openScripts('"red" is connected')
+	end)
+
 	describe("the instructions", function()
 		---Opens the window of a player or AI, and replaces the text.
 		local function write(open, text, button)

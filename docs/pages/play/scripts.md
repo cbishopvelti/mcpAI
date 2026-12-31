@@ -6,7 +6,9 @@ or write its own, which the library then keeps for later matches.
 
 ## Look through it
 
-In the lobby, press **Add AI**, then the cog beside **AI over MCP**, then **Scripts**.
+In the lobby, press the button on the row of an AI over MCP, with its code or the name of its chat, then **Scripts**. The
+window for [your own chat](lobby.md#your-own-row) has the same button, and so does the setup window, behind the cog beside
+**AI over MCP** in **Add AI**. There is one library for all of them.
 
 ![The library in the lobby](../images/script-library.png)
 
