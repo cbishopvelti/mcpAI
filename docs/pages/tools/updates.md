@@ -73,10 +73,14 @@ that changes.
 
 {{ tool wait_for_update }}
 
+The update with `game_start` has a `tell_user`, so that the chat says when the match has started. It can only do so if it is
+waiting at that moment, or waits later.
+
 ??? example "The first update of a match"
 
     ```json
     {
+      "tell_user": "Before any other call, write to the user in one sentence that the match has started.",
       "reason": "event",
       "summary": {
         "time": 20, "started": true, "over": false, "paused": false, "speed": 1,

@@ -17,7 +17,8 @@ If an order can be read in more than one way, pick the likely one. Ask first onl
 When an order is given, say what you did in one short sentence and end your turn, so that the player can write again.
 If the player hands you a lasting job, such as the economy, keep at it with wait_for_update until they say stop.
 If you notice a danger or a chance, mention it in one sentence, and leave the decision to the player.
-Before the match starts, say that you are ready and end your turn. Do not wait for the start.]],
+Before the match starts, say that you are ready, then call wait_for_update again and again until a game_start event.
+Say that the match has started, and end your turn.]],
 	ai = [[
 You play this AI on your own, and you play to win. Do not ask the player what to do.
 Once the match has started, call get_guide and follow it. Then call get_summary, get_map and list_teams.

@@ -46,6 +46,9 @@ LOADED = (
     "by then goes on, but scripts began again from their start: see list_groups and list_scripts."
 )
 
+# The chat shows the user nothing of an update, and an LLM left to itself starts playing without a word.
+MATCH_STARTED = "Before any other call, write to the user in one sentence that the match has started."
+
 
 class GameError(Exception):
     """A failure the LLM should read."""
@@ -130,6 +133,8 @@ class Inbox:
             # A seat outranks the reason of the update that comes with it.
             news = news | digest_update(self._update, self._known_summary) | news
             self._known_summary = self._update["summary"]
+            if any(event.get("event") == "game_start" for event in news["events"]):
+                news = {"tell_user": MATCH_STARTED} | news
         self._update = None
         self._note_filled()
         return news or None

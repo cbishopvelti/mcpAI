@@ -65,7 +65,7 @@ local CONNECTED = [[
 local WAITING = "Waiting for a chat with this code..."
 local WITHOUT_CODE = [[
 %s is connected, but not with this code. Paste the message in that chat. If it takes no code, restart Claude Desktop first.]]
-local HELPER_NEXT = "Once it has started, tell Claude in the chat what to do."
+local HELPER_NEXT = "Claude says in the chat when it has started. Then tell it what to do."
 local AI_NEXT = "If Claude has stopped waiting by then, tell it in the chat that the match has started."
 local INSTRUCTIONS_HELP = [[
 These tell the chat how to behave. It gets them when it joins, when the match starts, and when you change them before that.]]
