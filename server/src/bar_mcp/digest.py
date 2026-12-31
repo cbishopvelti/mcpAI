@@ -10,7 +10,7 @@ MERGE_RADIUS = 1000  # elmos
 
 # How the units in a merged event are given. Orders need the IDs of these.
 UNIT_COUNTS = {"unit_destroyed", "enemy_spotted", "enemy_destroyed"}
-UNIT_IDS = {"unit_finished", "unit_idle"}
+UNIT_IDS = {"unit_finished", "unit_idle", "army_idle"}
 UNIT_NAMES = {"under_attack"}
 
 # The same all match long, or of no use to an LLM that did not ask.

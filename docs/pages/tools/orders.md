@@ -66,6 +66,10 @@ places nearest to where the team starts. The plan stays for the next matches of 
 
 {{ table modules/mcp_bridge/README.md # Orders # `command` }}
 
+## Units that have run out of orders
+
+{{ section modules/mcp_bridge/README.md # Units without orders }}
+
 ## Nukes and other missiles
 
 {{ section modules/mcp_bridge/README.md # Missiles }}

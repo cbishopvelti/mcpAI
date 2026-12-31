@@ -11,6 +11,7 @@ local EVENT_NAMES = {
 	unit_finished = true,
 	unit_destroyed = true,
 	unit_idle = true,
+	army_idle = true,
 	factory_blocked = true,
 	under_attack = true,
 	commander_threatened = true,
@@ -42,6 +43,8 @@ local FIGHT_SECONDS = 30 -- without a hit, after which the next one is a new fig
 -- While the client steers a fight itself
 local MICRO_INTERVAL, MICRO_GAP = 5, 1 -- seconds
 local MAX_MICRO_SECONDS = 300
+
+local UNTIL_ORDERED = { unit_idle = true, army_idle = true } -- no news once the unit has orders again
 
 local MERGED = { enemy_nuke_launched = true }
 local MERGED_BY_AREA = { under_attack = true }
@@ -99,6 +102,7 @@ function Updates.new(callbacks)
 			"under_attack",
 			"commander_threatened",
 			"unit_idle",
+			"army_idle",
 			"unit_destroyed",
 			"factory_blocked",
 			"standing_order_ended",
@@ -339,7 +343,7 @@ function Updates:send(reason, frame)
 		if event.event == "game_start" then
 			opening = self.callbacks.getOpening()
 		end
-		if event.event ~= "unit_idle" or self.callbacks.isIdle(event.unit_id) then
+		if not UNTIL_ORDERED[event.event] or self.callbacks.isIdle(event.unit_id) then
 			events[#events + 1] = event
 		end
 	end
@@ -362,7 +366,7 @@ function Updates:isWaking(event)
 	if not self.wakes[event.event] or (self.minor[event] and event.count < MINOR_HITS) then
 		return false
 	end
-	return event.event ~= "unit_idle" or self.callbacks.isIdle(event.unit_id)
+	return not UNTIL_ORDERED[event.event] or self.callbacks.isIdle(event.unit_id)
 end
 
 ---@private
