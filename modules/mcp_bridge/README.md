@@ -45,6 +45,7 @@ MCP client  <-- stdio -->  server  ---- TCP, 127.0.0.1 -->  widget (LuaUI)  <-->
 | `scripts/ready_made.lua` | The scripts that come with the game |
 | `lobby/scripts_window.lua` | The lobby's window for the library |
 | `idle_units.lua` | What units do that have run out of orders |
+| `combat_micro.lua` | Steers units in a fight |
 | `scripts/runner.lua` | The scripts that a client writes: what they may call, and when they run |
 | `scripts/sandbox.lua` | Runs one script, cut off from the rest of the game |
 | `order_names.lua` | What a unit is doing, in the names of `give_orders` |
@@ -224,6 +225,7 @@ the same area merge until they are sent, and `count` says how many there were.
 | `factory_blocked` | `unit_id`, `name`, `x`, `z`, `blocked_by` (`unit_id`, `name`): a unit has stood in the factory for 10 seconds. Sent once for each such unit |
 | `under_attack` | `x`, `z`, `count`, `names`, `attackers`, `unknown_attacker`: own units damaged near a point |
 | `commander_threatened` | `unit_id`, `name`, `x`, `z`, `health` (0 to 1) of the commander, and, unless it only loses health to something unseen, `enemies` (`{name: count}`), `enemy_metal`, `distance` to the nearest, `enemy_x`, `enemy_z` (their centre): see [below](#commanders-under-threat). Goes around `min_gap_seconds` |
+| `fell_back` | `count`, `x`, `z`, `to_x`, `to_z`, `enemy` (`name`, `x`, `z`): units gave up on enemies that outrange them and keep away: see [Units in a fight](#units-in-a-fight). At most once in 30 seconds |
 | `enemy_spotted` | `unit_id`, `name`, `x`, `z`, `count`: not one that was in sight less than 3 minutes before, and a building only once |
 | `enemy_destroyed` | `unit_id`, `name`, `x`, `z`, `count`: only when the team could see it |
 | `resource_low` | `resource`: `metal` or `energy` has run out |
@@ -246,7 +248,7 @@ there were others.
 
 The server shortens updates for the LLM: see its [README](../../server/README.md#updates).
 
-Defaults: `interval_seconds` 60, `min_gap_seconds` 20, `wake_on` `game_start`, `game_over`, `under_attack`, `commander_threatened`,
+Defaults: `interval_seconds` 60, `min_gap_seconds` 20, `wake_on` `game_start`, `game_over`, `under_attack`, `commander_threatened`, `fell_back`,
 `unit_idle`, `army_idle`, `unit_destroyed`, `factory_blocked`, `standing_order_ended`, `group_empty`, and the script, missile and nuke events. An `under_attack` that hit only unarmed buildings and economy wakes from
 its third hit on.
 
@@ -450,6 +452,47 @@ They still count as idle: `unit_idle`, `army_idle` and `idle_builders` name them
 replaces what they do, also one put behind it with `queue`. Units that wait where a standing order or a script wants them
 do none of this.
 
+### Units in a fight
+
+An LLM can't steer units several times a second, so `combat_micro.lua` does it, three times a second, for armed ground units and
+ships that carry out a `fight` order. That includes the orders of standing orders and of idle units. It leaves alone `move`,
+`attack` and `patrol`, units of a scripted group, units told to hold their fire, and the player's own team. In Zero-K it does nothing,
+because the game's own unit AI steers units.
+
+- A unit whose range is at least 1.1 times that of the nearest armed enemy steps back when that enemy comes within 85% of
+  its range. Most units fire while they do. One that is much slower than the enemy stays, as it would only turn its back.
+- Units share targets: each takes the enemy in range that dies soonest for the damage it does, and leaves out those
+  that the others are about to kill. This uses the game's "set target".
+- A unit below 35% of its health pulls back once, until no enemy reaches it, so that the enemies pick another.
+- Units that for 3 seconds face an enemy of longer range, don't get closer to it, and lose 1.5 times the metal they destroy
+  fall back to the nearest turret or factory within 4000 elmos that is not towards the enemy, or else 900 elmos away. Their
+  `fight` ends, `fell_back` says so, and nothing but an order of the client sends them off again for 15 seconds.
+
+Units told to hold their position do not step or fall back, unless that is what their type does by default, as for most rocket bots
+and artillery.
+
+Measured in engine 2026.09.03 on flat ground, nine fights each, of equal metal unless noted. The enemy has the same `fight`
+order without this:
+
+| Without | With | Fights won with it | Won by the same army without it |
+| --- | --- | --- | --- |
+| 7 Hammers (range 380) | 8 Rocketeers (range 475) | 9 | 0 |
+| 8 Rocketeers | 7 Hammers | 9, with 98% of its metal left | 9, with 76% |
+| 10 Rocketeers | 10 Rocketeers | 9 | 4 |
+| 8 Stouts | 8 Stouts | 9 | 6 |
+| 8 Pawns, 6 Rocketeers, 4 Hammers | the same | 7, 1 undecided | 6 |
+| 12 Pawns | 12 Pawns | 7 | 6 |
+| 10 Hammers | 10 Hammers | 3 | 3 |
+| 10 Hammers | 5 Warriors | 4, 4 undecided | 4 |
+| 14 Blitzes | 7 Stouts | 5 | 7 |
+| 7 Stouts | 14 Blitzes | 5, 2 undecided | 0 |
+| 17 Pawns or 15 Blitzes | 8 Rocketeers or 12 Shellshockers | 0 | 0 |
+
+So it does not help against fast units that get close, and Stouts win less often against Blitzes with it. When 8 Rocketeers kite, 7 Hammers
+that follow them lose all their metal and the fight; with this they keep 79% after 70 seconds, or 49% next to two light
+turrets, which the Rocketeers then attack. Four Wolverines that shell 8 Thuds with a `defend` order of radius 300 were all destroyed
+in 4 of 5 tries, and before that in none of 4. It took at most 1 ms a frame on average with 120 units on each side.
+
 ### Groups and standing orders
 
 An LLM takes many seconds for each step, so it leaves to the game what must happen at once. It names a group of its
@@ -461,7 +504,7 @@ has one kind:
 | --- | --- | --- |
 | `retreat` | `x`, `z`, `below` (default 0.3), `until` (default 0.9) | A member whose health falls under `below` moves to the place, and rejoins the others at `until` |
 | `attack_when_gathered` | `count`, `x`, `z`, `target_x`, `target_z`, `repeat` (default false) | The members gather. Once `count` are there, all of these fight their way to the target. Ends then, unless it repeats |
-| `defend` | `x`, `z`, `radius` (max 5000), `help_radius` | The members wait at the place, and fight visible enemies within the radius. With `help_radius`, they also go to a constructor or commander of the team that an enemy hits within that distance of the place. Of several such groups the nearest goes |
+| `defend` | `x`, `z`, `radius` (max 5000), `help_radius` | The members wait at the place, and fight visible enemies within the radius. When something that moves on the ground hits the team from up to 1500 elmos further out, they go after it, unless the enemies there are worth more than 1.5 times their metal. With `help_radius`, they also go to a constructor or commander of the team that an enemy hits within that distance of the place. Of several such groups the nearest goes |
 | `scout` | `x`, `z`, `radius` (all three left out: the whole map), `every` (30 to 3600 seconds, default 120) | Each member goes to the nearest place that was out of sight for that long and that no other goes to, and home when none is left. Where a scout is lost, none goes for 5 minutes |
 | `avoid_guns` | `min_range` (default 800, max 2500) | Members that do not fly stop 150 elmos before the reach of a known enemy defence with at least that range, and wait where they last were safe. Guns that reach further than 2500 are ignored, because they reach most of the map |
 | `balance_economy` | `x`, `z`, `radius` (max 2000), `power` and `build_power` (buildings; at least one), `limit` (default 10, max 100) | Idle builders put up `power` when energy would run out within 30 seconds, and `build_power` when metal is above 60% of storage and rising. One building at a time, with all of them on it. Ends at the limit, or when no place is left |

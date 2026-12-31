@@ -55,6 +55,18 @@ One tool gives every command to units, with up to 100 orders in a call.
     }
     ```
 
+## Units in a fight
+
+An AI needs seconds for each answer, so in BAR the game steers the armed ground units and ships of an AI's team while they carry out a `fight` order:
+
+- They step back from enemies of shorter range, and go on shooting.
+- They shoot at the same enemy, as many as it takes to destroy it.
+- A badly damaged unit pulls back once, so that the enemies pick another.
+- Units that only lose to enemies of longer range, and can't get close to them, fall back to the nearest turret or factory.
+  The AI hears of it with a `fell_back` event.
+
+`move` and `attack` do none of this, and neither do scripted groups or your own units. In Zero-K the game's own unit AI does it.
+
 ## `plan_opening`
 
 {{ tool plan_opening }}
