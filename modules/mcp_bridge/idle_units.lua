@@ -21,6 +21,7 @@ local SAME_FIGHT_RADIUS = 500 -- elmos
 local RESEND_FRAMES = 3 * GAME_SPEED
 local CALM_FRAMES = 10 * GAME_SPEED -- since the last answer, after which a unit goes back
 local BACK_RADIUS = 400 -- elmos
+local LEASH = 1500 -- elmos from where it stood; an enemy that retreats draws it no further
 local STRENGTH_RADIUS = 800 -- elmos
 local MAX_ODDS = 1.5 -- enemy metal to that of those who would answer
 local UNKNOWN_METAL = 100 -- of a moving dot on radar
@@ -35,6 +36,7 @@ local CLUSTER_RADIUS = 800 -- elmos
 ---@field x number where the client left it
 ---@field z number
 ---@field isTold boolean?
+---@field restsUntil integer? frame until which it answers nothing, after it was drawn too far
 ---@field sentFrame integer? when it last was told to answer, and has not gone back since
 
 ---@class McpHit
@@ -65,26 +67,41 @@ for unitDefID, unitDef in pairs(UnitDefs) do
 	end
 end
 
+---Artillery and many others hold their position from the start, which says nothing of what the client wants.
+---@param unitID UnitID
+---@return boolean
+local function isToldToHold(unitID)
+	return Spring.GetUnitStates(unitID).movestate == HOLD_POSITION
+		and UnitDefs[Spring.GetUnitDefID(unitID)].moveState ~= HOLD_POSITION
+end
+
 ---@param teamID TeamID
 ---@return McpIdleUnits
 function IdleUnits.new(teamID)
 	return setmetatable({ teamID = teamID, armed = {}, firstSeen = {}, builders = {}, hits = {} }, IdleUnits)
 end
 
----What the unit does of its own accord: orders given here, and those that the game puts in front of them, such as to
----dodge or to build what a guarded factory makes.
+---What the unit does of its own accord: an order given here, and what the game puts in front of it, such as to attack
+---who it meets or to build what a guarded factory makes. Those in front often have no mark, and a client's order replaces
+---all of these, so the last one tells whose they are.
 ---@param unitID UnitID
----@return integer[]? tags of all its orders; nil when it has none, or one that a client gave
+---@return integer[]? tags of all its orders; nil when it has none, or a client's
 local function getOwnTags(unitID)
+	local count = Spring.GetUnitCommandCount(unitID)
+	local _, lastOptions = Spring.GetUnitCurrentCommand(unitID, count)
+	if
+		count == 0
+		or not lastOptions
+		or math.bit_and(lastOptions, CMD.OPT_META) + math.bit_and(lastOptions, CMD.OPT_INTERNAL) == 0
+	then
+		return nil
+	end
 	local tags = {}
-	for i = 1, Spring.GetUnitCommandCount(unitID) do
-		local _, options, tag = Spring.GetUnitCurrentCommand(unitID, i)
-		if not options or math.bit_and(options, CMD.OPT_META) + math.bit_and(options, CMD.OPT_INTERNAL) == 0 then
-			return nil
-		end
+	for i = 1, count do
+		local _, _, tag = Spring.GetUnitCurrentCommand(unitID, i)
 		tags[i] = tag
 	end
-	return tags[1] and tags or nil
+	return tags
 end
 
 ---Whether the unit waits for the client, also while it does something of its own accord.
@@ -257,13 +274,21 @@ end
 ---@param frame integer
 function IdleUnits:answerHits(unitIDs, frame)
 	self:forgetHits(frame)
+	for _, unitID in ipairs(unitIDs) do
+		local unit = self.armed[unitID]
+		if unit.sentFrame and Troops.GetDistance(unitID, unit.x, unit.z) > LEASH then
+			unit.sentFrame, unit.restsUntil = nil, frame + CALM_FRAMES
+			self:send({ unitID }, CMD.MOVE, Troops.ToPosition(unit.x, unit.z))
+		end
+	end
 	for _, hit in ipairs(self.hits) do
 		local able = table.filterArray(unitIDs, function(unitID)
 			local unit = self.armed[unitID]
 			return not Troops.GetType(unitID).canFly
+				and (unit.restsUntil or 0) <= frame
 				and isNear(unit.x, unit.z, hit.x, hit.z, ANSWER_RADIUS)
 				and isNear(unit.x, unit.z, hit.enemyX, hit.enemyZ, ANSWER_RADIUS)
-				and Spring.GetUnitStates(unitID).movestate ~= HOLD_POSITION
+				and not isToldToHold(unitID)
 		end)
 		local enemyIDs = Troops.GetEnemies(self.teamID, hit.enemyX, hit.enemyZ, STRENGTH_RADIUS)
 		if able[1] and getMetal(enemyIDs) <= MAX_ODDS * getMetal(able) then
