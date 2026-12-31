@@ -40,6 +40,7 @@ from bar_mcp.tools import (
 
 logger = logging.getLogger(__name__)
 
+TEST_LOG = Path(__file__).parents[2] / "background-test.log"
 SERVER_NAME = "beyond-all-reason"
 CHANNEL_CAPABILITY = "claude/channel"
 CHANNEL_NOTIFICATION = "notifications/claude/channel"
@@ -142,6 +143,7 @@ class BridgeServer(Server):
             self._tools |= {WAIT_FOR_UPDATE: WaitForUpdate}
             self._background = BackgroundWaits()
             apply_extensions(self, [self._background])
+        self.middleware.append(self._log_for_test)
         self.middleware.append(self._notice_client)
 
     def get_capabilities(
@@ -155,6 +157,32 @@ class BridgeServer(Server):
         if self.channel:
             experimental_capabilities = {**(experimental_capabilities or {}), CHANNEL_CAPABILITY: {}}
         return super().get_capabilities(notification_options, experimental_capabilities, *args, **kwargs)
+
+    async def _log_for_test(self, ctx: ServerRequestContext[Any, Any], call_next: CallNext) -> HandlerResult:
+        """Only on this test branch: what the client asks and supports, for the background wait."""
+        started = time.time()
+        params = ctx.params or {}
+        client = ctx.session.client_params
+        capabilities = ctx.session.client_capabilities
+        entry = {
+            "started": started,
+            "method": ctx.method,
+            "tool": params.get("name"),
+            "protocol": params.get("protocolVersion") or ctx.protocol_version,
+            "client": (client and client.client_info.model_dump(exclude_none=True)) or params.get("clientInfo"),
+            "capabilities": (capabilities and capabilities.model_dump(exclude_none=True)) or params.get("capabilities"),
+        }
+        try:
+            result = await call_next(ctx)
+            entry["result_type"] = result.get("resultType") if isinstance(result, dict) else type(result).__name__
+            return result
+        except BaseException as error:
+            entry["error"] = repr(error)
+            raise
+        finally:
+            entry["seconds"] = round(time.time() - started, 2)
+            with open(TEST_LOG, "a", encoding="utf-8") as log:
+                log.write(json.dumps(entry, default=str) + "\n")
 
     async def _notice_client(self, ctx: ServerRequestContext[Any, Any], call_next: CallNext) -> HandlerResult:
         # During `initialize` the client is not known yet, and may not be sent notifications.
