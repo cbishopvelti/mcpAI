@@ -290,6 +290,32 @@ class GiveOrders(ActingParams):
     orders: Annotated[list[Order], Field(min_length=1, max_length=100)]
 
 
+class PlannedStep(Params):
+    name: UnitName
+    count: Annotated[int | None, Field(ge=1, le=20, description="Default 1")] = None
+    dx: Annotated[float | None, Field(description="Elmos east of your start. Default 0. Extractors need none")] = None
+    dz: Annotated[float | None, Field(description="Elmos south of your start. Default 0")] = None
+    then_produce: Annotated[
+        list[Production] | None,
+        Field(min_length=1, max_length=20, description="For a factory: what it makes as soon as it is finished"),
+    ] = None
+
+
+class PlanOpening(ActingParams):
+    """Plan what your commander builds first. The game gives the orders in the first moment of the match, before you hear of it.
+
+    Call this in the lobby, or whenever the match has not started. The plan stays for your later matches too, until you
+    give another. The steps are built in order, near where you start, each on the nearest free place; extractors on the nearest metal
+    spots. In Beyond All Reason, you need not know your faction: names of any one work, and the game takes what yours has in their place.
+    A sound opening is 2 or 3 extractors, 2 to 4 energy buildings (solar when you do not know the wind), a factory that makes 1 or 2
+    constructors first, and then more energy: `[{"name": "armmex", "count": 3}, {"name": "armsolar", "count": 2},
+    {"name": "armlab", "dz": 200, "then_produce": [{"name": "armck", "count": 2}, {"name": "armpw", "count": 3}]},
+    {"name": "armsolar", "count": 3}]`.
+    """
+
+    steps: Annotated[list[PlannedStep], Field(min_length=1, max_length=20)]
+
+
 class Retreat(Params):
     """A member that is hurt goes to `x`, `z`, waits there for repairs, and then rejoins the group."""
 
@@ -571,6 +597,7 @@ class WaitForUpdate(Params):
     ] = None
 
 
+PLAN_OPENING = "plan_opening"
 QUERIES: dict[str, type[Params]] = {
     "get_summary": GetSummary,
     "get_guide": GetGuide,
@@ -589,6 +616,7 @@ QUERIES: dict[str, type[Params]] = {
 }
 ORDERS: dict[str, type[Params]] = {
     "give_orders": GiveOrders,
+    PLAN_OPENING: PlanOpening,
     "set_group": SetGroup,
     "run_script": RunScript,
     "stop_script": StopScript,

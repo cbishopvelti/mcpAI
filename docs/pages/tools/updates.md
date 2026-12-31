@@ -75,7 +75,8 @@ that changes.
 
 The update with `game_start` comes at once. It has a `tell_user`, so that the chat says when the match has started, which it can only
 do if it is waiting at that moment, or waits later. `opening` has what the first orders need: the builders, what they can build, and
-the nearest free metal spots. `next_step` tells the AI to order first and read later. A helper gets neither of the two, because the first
+the nearest free metal spots. With a [planned opening](orders.md#plan_opening), it also has `planned`: how many of its
+orders went through. `next_step` tells the AI to order first and read later. A helper gets neither of the two, because the first
 orders are yours to give.
 
 ??? example "The first update of a match"

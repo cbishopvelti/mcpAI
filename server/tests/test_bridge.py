@@ -249,6 +249,53 @@ def test_the_team_and_the_start_right_after_it_take_one_step(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_a_server_never_takes_the_port_that_the_game_will_listen_on():
+    async def scenario():
+        async with match() as (_, player, _):
+            assert player.writer.get_extra_info("peername")[1] in game_module.LOCAL_PORTS
+            assert 51235 not in game_module.LOCAL_PORTS
+
+    asyncio.run(scenario())
+
+
+def test_a_planned_opening_goes_to_every_match_that_starts():
+    async def scenario():
+        game = await FakeGame.start()
+        steps = [{"name": "armmex", "count": 3}]
+        async with server_for(game.port) as client:
+            lobby = await game.join()
+            await lobby.send(in_lobby("Picked.", team=2))
+            await call(client, "wait_for_update")
+            assert (await call(client, "plan_opening", steps=steps))["for"] == "the next match"
+            await lobby.leave()
+
+            for number in (1, 2):
+                game.game_id = f"match {number}"
+                player = await game.join()
+                await player.send(seat(1, starting=True, role="ai"))
+                request = await player.answer(ok=True, result={"steps": 1})
+                assert (request["method"], request["params"]) == ("plan_opening", {"steps": steps})
+                await player.send(update("game_start", reason="event", opening={"planned": {"done": 1}}))
+                while "events" not in (news := await call(client, "wait_for_update")):
+                    pass  # the news of a match without a team yet
+                assert news["next_step"] == game_module.PLAN_RUNS
+                # The same seat again, as after a reload, brings no second opening.
+                await player.send(seat(1, starting=True, role="ai"))
+                asked, _ = await asyncio.gather(player.answer(ok=True, result={}), call(client, "get_summary"))
+                assert asked["method"] == "get_summary"
+                await player.leave()
+
+            game.game_id = "match 3"
+            player = await game.join()
+            await player.send(seat(1, starting=True, role="helper"))
+            await call(client, "wait_for_update", timeout_seconds=0.05)
+            asked, _ = await asyncio.gather(player.answer(ok=True, result={}), call(client, "get_summary"))
+            assert asked["method"] == "get_summary", "a helper leaves the opening to the player"
+        game.server.close()
+
+    asyncio.run(scenario())
+
+
 def test_a_long_wait_ends_before_the_client_cuts_it_off(monkeypatch):
     monkeypatch.setattr("bar_mcp.server.MAX_WAIT_SECONDS", 0.05)
 
@@ -458,6 +505,7 @@ def test_the_llm_hears_at_once_what_the_player_picks_in_the_lobby():
             await player.send(in_lobby("Picked.", team=2, players=1))
             first = (await waiting)["seat"]
             assert "connected in the lobby" in first.pop("tell_user")
+            assert first.pop("next_step") == game_module.PLAN_FIRST
             assert first == {"status": "Picked.", "lobby": in_lobby("", 2, 1)["lobby"]}
             assert await call(client, "get_summary") == "Picked."
 

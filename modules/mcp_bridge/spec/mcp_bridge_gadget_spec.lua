@@ -17,6 +17,7 @@ describe("MCP Bridge gadget", function()
 	local readAs ---@type integer? the team that CallAsTeam runs for
 	local given ---@type table[]
 	local ordered ---@type table[]
+	local hasSpots ---@type boolean
 	local frame ---@type integer
 	local players ---@type table<integer, { spectator: boolean, team: integer }>
 	local env ---@type table
@@ -88,6 +89,9 @@ describe("MCP Bridge gadget", function()
 					McpShowScripts = function(running)
 						runningShown = running
 					end,
+					McpGetSpots = function()
+						return hasSpots and {} or nil
+					end,
 					McpDeliver = function(clientID, message, seatID)
 						delivered[#delivered + 1] = { clientID = clientID, message = message, seatID = seatID }
 					end,
@@ -131,6 +135,7 @@ describe("MCP Bridge gadget", function()
 				[SILO] = { name = "armsilo", speed = 0, weapons = { { weaponDef = NUKE } } },
 				[FACTORY] = { name = "armvp", isFactory = true, xsize = 12, zsize = 12 },
 			},
+			UnitDefNames = { cormex = { isMex = true }, corlab = {}, corak = {} },
 			includes = {
 				["modules/mcp_bridge/queries.lua"] = {
 					get_summary = function(teamID)
@@ -143,6 +148,12 @@ describe("MCP Bridge gadget", function()
 						error("boom")
 					end,
 				},
+				["modules/mcp_bridge/game_facts.lua"] = {
+					IsExtractor = function(unitDef)
+						return unitDef.isMex == true
+					end,
+					GetResource = function() end,
+				},
 				["modules/mcp_bridge/opening.lua"] = {
 					Describe = function(teamID)
 						return { team = teamID }
@@ -152,7 +163,11 @@ describe("MCP Bridge gadget", function()
 					give_orders = function(teamID, params)
 						idle[params.orders[1].unit_ids[1]] = nil
 						ordered[#ordered + 1] = { teamID = teamID, orders = params.orders }
-						return { results = {} }
+						local results = {}
+						for i in ipairs(params.orders) do
+							results[i] = { ok = true }
+						end
+						return { results = results }
 					end,
 				},
 				["modules/mcp_bridge/unit_kinds.lua"] = {
@@ -470,7 +485,7 @@ describe("MCP Bridge gadget", function()
 			frame = 0
 			start(false)
 			gadget:Update()
-			gadget:GameFrame(0)
+			gadget:GameFrame(1)
 			gadget:UnitFinished(21, TANK, BLUE)
 			assert.same({ [51] = { "game_start" }, [52] = { "game_start", "unit_finished" } }, eventsByClient())
 		end)
@@ -488,6 +503,72 @@ describe("MCP Bridge gadget", function()
 			gadget:UnitDestroyed(12, TANK, RED)
 			gadget:GameFrame(9030)
 			assert.equal("unit_destroyed", delivered[1].message.events[1].event)
+		end)
+
+		describe("with a planned opening", function()
+			local function plan(steps)
+				requests =
+					{ { clientID = 51, teamID = RED, id = 1, method = "plan_opening", params = { steps = steps } } }
+				gadget:Update()
+				return table.remove(delivered).message
+			end
+
+			before_each(function()
+				frame = 0
+				start(false)
+				idle[11] = true
+				hasSpots = true
+				gadget:Update()
+			end)
+
+			it("gives it in the first moment, with the units of the team's faction, and says so", function()
+				local steps = {
+					{ name = "armmex", count = 3 },
+					{ name = "armlab", dx = 50, then_produce = { { name = "armpw", count = 2 } } },
+				}
+				assert.is_true(plan(steps).ok)
+				gadget:GameFrame(0)
+				assert.same({}, ordered)
+				hasSpots = false
+				gadget:GameFrame(1)
+				assert.same({}, ordered)
+				hasSpots = true
+				gadget:GameFrame(2)
+				assert.equal(1, #ordered)
+				local first, second = unpack(ordered[1].orders)
+				assert.equal("cormex", first.name)
+				assert.same({ 11 }, first.unit_ids)
+				assert.equal(2000, first.radius)
+				assert.is_false(first.queue)
+				assert.equal("corlab", second.name)
+				assert.equal(60.6, second.x)
+				assert.is_true(second.queue)
+				assert.same({ { name = "corak", count = 2 } }, second.then_produce)
+				gadget:GameFrame(30)
+				assert.equal(1, #ordered)
+				local told
+				for _, delivery in ipairs(delivered) do
+					told = delivery.clientID == 51 and delivery or told
+				end
+				assert.same({ done = 2 }, told.message.opening.planned)
+			end)
+
+			it("leaves a builder alone that has orders by then", function()
+				plan({ { name = "armmex" } })
+				idle[11] = nil
+				gadget:GameFrame(2)
+				idle[11] = true
+				gadget:GameFrame(3)
+				assert.same({}, ordered)
+			end)
+
+			it("refuses a bad plan, and one that comes too late", function()
+				assert.is_false(plan({}).ok)
+				assert.is_false(plan({ { count = 2 } }).ok)
+				assert.is_false(plan({ { name = "armlab", then_produce = { 5 } } }).ok)
+				frame = 1800
+				assert.matches("under way", plan({ { name = "armmex" } }).error)
+			end)
 		end)
 
 		describe("with a factory that is finished", function()

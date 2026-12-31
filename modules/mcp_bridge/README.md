@@ -60,6 +60,7 @@ MCP client  <-- stdio -->  server  ---- TCP, 127.0.0.1 -->  widget (LuaUI)  <-->
 | `kept_state.lua` | What a saved game keeps of a client's groups, scripts and settings |
 | `snapshot.lua` | Turns tables into text and back, for that |
 | `opening.lua` | What a client needs for its first orders |
+| `planned_opening.lua` | The opening that a client plans before the match |
 | `first_production.lua` | What new factories are to make first |
 | `areas.lua` | Gathers units and features into areas |
 | `factory_exits.lua` | Finds factories with a unit that does not get out |
@@ -197,7 +198,7 @@ update, oldest first, capped at 200; `dropped_events` counts what the cap discar
 
 The update with `game_start` also has `opening`, so that the LLM can give its first orders without asking anything:
 `builders` (each `unit_id`, `name`, `x`, `z`, `build_options`), `metal_spots` (the 8 nearest free ones, as `[x, z]`, absent where
-metal is everywhere and `metal_map` is true), `wind_min` and `wind_max`. The server leaves it out for a helper.
+metal is everywhere and `metal_map` is true), `wind_min`, `wind_max`, and `planned` when the game gave a [planned opening](#the-planned-opening). The server leaves it out for a helper.
 
 An update is sent when `interval_seconds` of game time have passed, or when an event named in `wake_on` happens and
 `min_gap_seconds` have passed since the last update. The first `under_attack` or `unit_destroyed` of a fight does not wait for that gap. A fight ends after 30 seconds without a hit within
@@ -292,6 +293,7 @@ estimates without a source.
 | Method | Params | Result |
 | --- | --- | --- |
 | `give_orders` | `orders`, a list of up to 100 | `results`, one per order in the same sequence: `ok`, `units` (count), `error`, `skipped`, the IDs that are dead or not the team's, `retreating`, how many of a `group` were left out, and `places` of a `build` order, the `[x, z]` of each building |
+| `plan_opening` | `steps`, a list of up to 20: `name`, `count`, `dx`, `dz` (elmos from the builder, default 0), `then_produce` | `steps` (count). Refused after the first minute. See [below](#the-planned-opening) |
 | `set_group` | `group`, `add`, `remove`, `join_from`, `join_kind`, `retreat`, `attack_when_gathered`, `defend`, `scout`, `avoid_guns`, `balance_economy`, `rebuild`, `claim_metal`, `reclaim`, `cancel`, `disband` | The group, as [below](#groups-and-standing-orders), and `skipped` for the IDs in `add` that are dead or not the team's |
 | `run_script` | `group`, `name`, `code` (Lua, up to 16000 characters; without it, the script `name` of the library runs), `description`, `args` (an object) | `group`, `script`, `not_saved` (why, if the library could not keep it), `state` (`running` or `ended`), `problem`. An error, with the line, when the script fails before its first pause. See [below](#scripts) |
 | `stop_script` | `group` | `group`, `state` (`stopped`) |
@@ -377,6 +379,15 @@ only). An enemy known only from radar has `radar: true` and no `name`. A remembe
 
 A remembered building stays listed until the team sees its place without it, so it may have been destroyed. The memory
 begins when a client first gets the team.
+
+#### The planned opening
+
+The game gives the orders of `plan_opening` in the first frame in which the team has a builder and the metal spots are known, unless that
+builder has orders by then. `planned` in the `opening` of `game_start` has `done`, how many went through, and `problems`. The client names units of
+any faction, and gets those of its own: the ones with the same name after the prefix, or the counterparts in `planned_opening.lua`.
+
+An LLM has no team before the match, but time to think. So the server takes the plan in the lobby, keeps it for all later matches, and sends it
+with each new `seat` that is `starting`.
 
 ### Groups and standing orders
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import random
 import secrets
 import time
 from dataclasses import dataclass, field
@@ -26,6 +27,9 @@ MAX_LINE = 1024 * 1024
 RETRY_DELAY = 0.5  # a match starts a moment after it begins to listen
 REJECTED_RETRY_DELAY = 10.0
 WELCOME_TIMEOUT = 10.0
+# The system takes the near end of a connection from a range that has the game's port in it. While no game listens, one of the
+# many tries can then connect to itself, which keeps the port from the game for a minute. These lie outside that range.
+LOCAL_PORTS = range(20000, 32000)
 REQUEST_TIMEOUT = 30.0
 # An LLM that stops listening must not grow this without end. The oldest go first, counted in `dropped_events`.
 MAX_WAITING_EVENTS = 1000
@@ -55,6 +59,16 @@ FIRST_ORDERS = (
     "give your first orders in this step, before you look anything up or plan further. Keep them short, for they take you time "
     "to write: extractors with one `build` and a `count` at the nearest of `metal_spots`, a little energy, then a factory "
     "with `then_produce`, all but the first with `queue: true`. What else you want to read, call side by side with that."
+)
+
+PLAN_RUNS = (
+    "The orders of your planned opening are given: `planned` in `opening` has how many, and the `problems` of those that failed. "
+    "Make up for these first, if there are any. Then read what you need side by side, and add to your builder's queue with "
+    "`queue: true` before it runs out."
+)
+PLAN_FIRST = (
+    "Unless your `instructions` say otherwise, plan your opening now with plan_opening and `then_wait: true`. The game then "
+    "builds from the first moment of the match, while you still think."
 )
 
 
@@ -92,6 +106,7 @@ class Inbox:
         self.no_seat_reason = "The game has not said which team is yours yet."
         self.lobby: dict[str, Any] | None = None
         self.over_since: float | None = None  # since the last match ended for the team, until it has one in another
+        self.has_plan = False  # whether the LLM has planned its opening
         self._told_seat: Seat | None = None
         self._told_pick: dict[str, Any] | None = None
         self._told_place: tuple[Any, ...] | None = None
@@ -173,7 +188,8 @@ class Inbox:
                 news = {"tell_user": MATCH_STARTED} | news
                 # A helper leaves the first orders to the user.
                 if "opening" in self._update and self.seat is not None and self.seat.role != "helper":
-                    news |= {"opening": self._update["opening"], "next_step": FIRST_ORDERS}
+                    opening = self._update["opening"]
+                    news |= {"opening": opening, "next_step": PLAN_RUNS if "planned" in opening else FIRST_ORDERS}
         self._update = None
         self._note_filled()
         return news or None
@@ -188,7 +204,8 @@ class Inbox:
         if self.lobby is not None:
             told = {"status": self.no_seat_reason, "lobby": self.lobby}
             place = self._announce("connected in the lobby", self.lobby.get("role"), self.lobby.get("name"))
-            return {"reason": "seat", "seat": place | told}
+            plan = {"next_step": PLAN_FIRST} if self.lobby.get("role") == "ai" and not self.has_plan else {}
+            return {"reason": "seat", "seat": place | told | plan}
         if seat is None:
             self._told_place = None
             return {"reason": "seat", "seat": {"problem": self.no_seat_reason}}
@@ -249,6 +266,9 @@ class Game:
         self._requests: dict[int, asyncio.Future[Any]] = {}
         self._retry = asyncio.Event()
         self._last_id = 0
+        self._plan: dict[str, Any] | None = None
+        self._planned_game: Any = None  # the match that has the plan already
+        self._sending_plan: asyncio.Task[None] | None = None
 
     @property
     def problem(self) -> str | None:
@@ -291,6 +311,28 @@ class Game:
         if self._writer is not None:
             self._writer.close()
 
+    async def plan_opening(self, plan: dict[str, Any]) -> dict[str, Any]:
+        """Keep the opening for every match to come, the one that is just starting included."""
+        self._plan = plan
+        self._planned_game = None
+        self.inbox.has_plan = True
+        seat = self.inbox.seat
+        if seat is None:
+            return {"planned": len(plan["steps"]), "for": "the next match"}
+        await self._send_plan()
+        return {"planned": len(plan["steps"]), "for": "this match and the next ones"}
+
+    async def _send_plan(self) -> None:
+        self._planned_game = self._welcome.get("game_id")
+        await self.request("plan_opening", self._plan or {})
+
+    async def _send_kept_plan(self) -> None:
+        try:
+            await self._send_plan()
+        except GameError as error:
+            # The LLM then hears of the start without a plan, and gives its first orders itself.
+            logger.warning("The game did not take the planned opening: %s", error)
+
     def begin_call(self) -> None:
         """The LLM calls a tool. The game shows the player when an LLM has stopped doing so."""
         self._calls_running += 1
@@ -328,7 +370,8 @@ class Game:
 
     async def _connect(self, name: str) -> bool:
         """Stay connected as long as the game does. Returns whether it let us in."""
-        reader, writer = await asyncio.open_connection(HOST, self.port, limit=MAX_LINE)
+        local_port = random.choice([port for port in random.sample(LOCAL_PORTS, 2) if port != self.port])
+        reader, writer = await asyncio.open_connection(HOST, self.port, limit=MAX_LINE, local_addr=(HOST, local_port))
         try:
             hello = {"type": "hello", "protocol": PROTOCOL, "name": name, "client_key": self.client_key}
             if self.reports_activity:
@@ -405,6 +448,9 @@ class Game:
                 message.get("starting") is True,
             )
         )
+        is_new = self._planned_game != game_id
+        if self._plan and is_new and message.get("starting") is True and message.get("role") != "helper":
+            self._sending_plan = asyncio.create_task(self._send_kept_plan())
 
     def _answer(self, message: dict[str, Any]) -> None:
         answer = self._requests.get(message.get("id"))
