@@ -127,6 +127,7 @@ local PlannedOpening = require("modules/mcp_bridge/planned_opening")
 local Queries = require("modules/mcp_bridge/queries")
 local Scripts = require("modules/mcp_bridge/scripts/runner")
 local Snapshot = require("modules/mcp_bridge/snapshot")
+local Strength = require("modules/mcp_bridge/strength")
 local UnitIdleStates = require("modules/unit_idle_states")
 local UnitKinds = require("modules/mcp_bridge/unit_kinds")
 local Updates = require("modules/mcp_bridge/updates")
@@ -426,6 +427,10 @@ end
 
 function methods.get_summary(teamID)
 	return getSummary(teamID, views[teamID].groups, views[teamID].enemyGroups)
+end
+
+function methods.compare_strength(teamID, params)
+	return Strength.Compare(teamID, params, views[teamID].groups, views[teamID].enemyGroups:getVisible())
 end
 
 function methods.give_orders(teamID, params)
