@@ -12,6 +12,7 @@ function gadget:GetInfo()
 	}
 end
 
+local IdleUnits = require("modules/mcp_bridge/idle_units")
 local KeptState = require("modules/mcp_bridge/kept_state")
 local Missiles = require("modules/mcp_bridge/missiles")
 local OrderMessage = require("modules/mcp_bridge/order_message")
@@ -63,6 +64,7 @@ if gadgetHandler:IsSyncedCode() then
 			if table.contains(order.options, "shift") then
 				for _, unitID in ipairs(unitIDs) do
 					Turrets.MakeRoom(unitID)
+					IdleUnits.MakeRoom(unitID)
 				end
 			end
 			if unitIDs[1] then
@@ -127,7 +129,6 @@ local PlannedOpening = require("modules/mcp_bridge/planned_opening")
 local Queries = require("modules/mcp_bridge/queries")
 local Scripts = require("modules/mcp_bridge/scripts/runner")
 local Snapshot = require("modules/mcp_bridge/snapshot")
-local UnitIdleStates = require("modules/unit_idle_states")
 local UnitKinds = require("modules/mcp_bridge/unit_kinds")
 local Updates = require("modules/mcp_bridge/updates")
 
@@ -181,6 +182,7 @@ local EVENT_CALLINS = {
 ---@field enemyGroups McpEnemyGroups
 ---@field commanderWatch McpCommanderWatch
 ---@field turretOrders table<UnitID, integer> frame at which each construction turret was last told to look for work
+---@field idleUnits McpIdleUnits
 ---@field groups McpGroups
 ---@field scripts McpScripts
 ---@field awaitsStart boolean
@@ -218,7 +220,7 @@ end
 
 local function isIdle(unitID)
 	local unitDefID = Spring.GetUnitDefID(unitID)
-	return unitDefID ~= nil and not Spring.GetUnitIsDead(unitID) and UnitIdleStates.IsIdle(unitID, unitDefID)
+	return unitDefID ~= nil and not Spring.GetUnitIsDead(unitID) and IdleUnits.IsFree(unitID, unitDefID)
 end
 
 ---@param teamID TeamID
@@ -342,6 +344,7 @@ local function newView(seat)
 		enemyGroups = enemyGroups,
 		commanderWatch = CommanderWatch.new(teamID),
 		turretOrders = {},
+		idleUnits = IdleUnits.new(teamID),
 		groups = groups,
 		scripts = scripts,
 		awaitsStart = frame <= 0,
@@ -629,12 +632,20 @@ end
 
 ---@param view McpTeamView
 ---@param frame integer
-local function employTurrets(view, frame)
+local function employIdle(view, frame)
 	local _, _, isSpectator, playerTeamID = Spring.GetPlayerInfo(Spring.GetLocalPlayerID(), false)
-	-- the game's own widget looks after the player's turrets, unless they turned it off
-	if isSpectator or playerTeamID ~= view.seat.teamID then
-		Turrets.Employ(view.seat.teamID, view.turretOrders, frame)
+	-- The player's units are the player's to command. The game's own widget looks after their turrets.
+	if not isSpectator and playerTeamID == view.seat.teamID then
+		return
 	end
+	Turrets.Employ(view.seat.teamID, view.turretOrders, frame)
+	local function isStandingBy(unitID)
+		return view.groups:isStandingBy(unitID)
+	end
+	view.idleUnits:employBuilders(isStandingBy, frame)
+	view.idleUnits:employArmed(isStandingBy, frame, function(unitID)
+		recordUnit(view, "army_idle", unitID)
+	end)
 end
 
 ---@param view McpTeamView
@@ -669,7 +680,7 @@ end
 local function follow(view, frame)
 	try(view, recordNews, view, frame)
 	try(view, recordThreats, view, frame)
-	try(view, employTurrets, view, frame)
+	try(view, employIdle, view, frame)
 	if not try(view, view.updates.tick, view.updates, frame) then
 		view.updates:clear() -- an event that cannot be sent would stop all later ones
 	end
@@ -1006,7 +1017,9 @@ function gadget:UnitDamaged(unitID, _, unitTeam, _, _, _, _, attackerID, _, atta
 	if views[unitTeam] then
 		recordHitAs(views[unitTeam], "under_attack", unitID, attackerID, attackerTeam)
 		if attackerTeam and isEnemy(views[unitTeam], attackerTeam) then
-			views[unitTeam].groups:onHit(unitID)
+			local view = views[unitTeam]
+			view.groups:onHit(unitID)
+			CallAsTeam(view.access, view.idleUnits.onHit, view.idleUnits, unitID, attackerID, (Spring.GetGameFrame()))
 		end
 	end
 end

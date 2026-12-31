@@ -21,6 +21,7 @@ EventName = Literal[
     "unit_finished",
     "unit_destroyed",
     "unit_idle",
+    "army_idle",
     "factory_blocked",
     "under_attack",
     "commander_threatened",
@@ -550,7 +551,7 @@ class SetUpdates(Params):
         list[EventName] | None,
         Field(
             description="Events that send an update at once; the others wait for the next one. Replaces the list, "
-            "which starts as game_start, game_over, under_attack, commander_threatened, unit_idle, unit_destroyed, factory_blocked, "
+            "which starts as game_start, game_over, under_attack, commander_threatened, unit_idle, army_idle, unit_destroyed, factory_blocked, "
             "standing_order_ended, group_empty, and the script, missile and nuke events"
         ),
     ] = None
@@ -588,6 +589,8 @@ class WaitForUpdate(Params):
 
     commander_threatened means that `enemies` worth `enemy_metal` can reach your commander within seconds, the nearest at
     `distance`, or that it is losing health below half. Move it to your defences at once, or bring help.
+    unit_idle and army_idle name units that have carried out all their orders. Until yours come, builders help others and
+    armed units answer attacks near them.
     An under_attack or unit_destroyed event names the `attackers` that you can identify. A factory_blocked event means
     that `blocked_by`, a new unit, cannot leave the factory: move it, or reclaim the building in its way.
     missile_ready, missile_launched and missile_result are about your own nukes and other missiles. A result is `landed`,

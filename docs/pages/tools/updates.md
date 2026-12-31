@@ -153,7 +153,7 @@ in place of the single `unit_id` and `name`, and `under_attack` has `hits` in pl
 
 `attackers` lists the enemies that did it, as far as the team can tell. `unknown_attacker` says that there were others.
 
-By default these send an update at once: `game_start`, `game_over`, `under_attack`, `commander_threatened`, `unit_idle`, `unit_destroyed`,
+By default these send an update at once: `game_start`, `game_over`, `under_attack`, `commander_threatened`, `unit_idle`, `army_idle`, `unit_destroyed`,
 `factory_blocked`, `standing_order_ended`, `group_empty`, and all about scripts, missiles and nukes. Unarmed buildings have to
 be hit three times. The others wait for the next update. Two updates are at least 20 seconds apart, except for the start of the
 match, a new fight, a threatened commander, a new factory with nothing to make, and news of nukes. The hits that follow in the same fight wait for the 20 seconds.
