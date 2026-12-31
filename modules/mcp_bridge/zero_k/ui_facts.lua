@@ -1,6 +1,6 @@
 -- What only LuaUI knows of Zero-K. The functions are described in ../ui_facts.lua.
 
-local UiFacts = {}
+local UiFacts = { IS_ZERO_K = true }
 
 local geoSpots -- does not change during a match
 

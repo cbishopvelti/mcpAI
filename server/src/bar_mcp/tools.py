@@ -617,7 +617,9 @@ class SetUpdates(Params):
 
 
 class SetGameSpeed(Params):
-    """Pause or resume the game, or change its speed. Slow it down when it moves faster than you can answer.
+    """Pause or resume the game, or change its speed. Only when the player asks for it.
+
+    They want to play at the speed they set, so never slow the game down or pause it to gain time to think.
 
     It works while you are the only LLM with a team, and either play the player's own team or the player only watches.
     Otherwise the speed is the player's to change, so ask them. A paused game sends no updates.
@@ -625,6 +627,27 @@ class SetGameSpeed(Params):
 
     speed: Annotated[float | None, Field(ge=0.1, le=20, description="1 is normal")] = None
     paused: bool | None = None
+
+
+class Lesson(Params):
+    text: Annotated[str, Field(min_length=1, max_length=240, description="One or two sentences")]
+    replaces: Annotated[int | None, Field(description="ID of a lesson that this one improves or takes in")] = None
+
+
+class SaveLessons(Params):
+    """Keep short lessons for later matches. Every chat reads them, as `lessons`, when it gets its team.
+
+    Save what would have made you play this match better: a mistake of yours, or what worked against you or for you. Say what
+    to do and when, so that it holds on any map, as in "Scout for anti-air right before each bombing run: flak that went
+    up since the last look cost me 12 bombers". Leave out what the guide or a tool's description says, unless you did not
+    follow it, and never advise to slow the game down. There is room for 12, and each costs every later match, so save 3 at
+    most in a match, and rather improve one with `replaces` than add one like it. Those with `by_player` are the player's to change.
+
+    It works during a match, after it, and in the lobby. Call it side by side with other calls.
+    """
+
+    add: Annotated[list[Lesson] | None, Field(max_length=12)] = None
+    remove: Annotated[list[int] | None, Field(description="IDs of lessons that proved wrong")] = None
 
 
 class JoinWithCode(Params):
@@ -673,6 +696,7 @@ class WaitForUpdate(Params):
 
 
 PLAN_OPENING = "plan_opening"
+SAVE_LESSONS = "save_lessons"
 QUERIES: dict[str, type[Params]] = {
     "get_summary": GetSummary,
     "get_guide": GetGuide,
@@ -698,6 +722,7 @@ ORDERS: dict[str, type[Params]] = {
     "stop_script": StopScript,
     "set_updates": SetUpdates,
     "set_game_speed": SetGameSpeed,
+    SAVE_LESSONS: SaveLessons,
 }
 METHODS = QUERIES | ORDERS
 WAIT_FOR_UPDATE = "wait_for_update"

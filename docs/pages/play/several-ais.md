@@ -18,7 +18,7 @@ To watch only, choose **Spectate** in the lobby.
   in their [instructions](instructions.md).
 - **Chats of Claude Desktop may wait for each other.** So with several of them, each waits for at most 30 seconds at a time,
   instead of 110. That costs a few more steps.
-- **The speed is yours.** With one AI, and you only watching or being helped by it, the AI may change the speed of the game.
+- **The speed is yours.** With one AI, and you only watching or being helped by it, the AI can change the speed of the game, and is told to do so only when you ask.
   With more, only you can.
 - **Each chat costs as much as a match of its own.**
 

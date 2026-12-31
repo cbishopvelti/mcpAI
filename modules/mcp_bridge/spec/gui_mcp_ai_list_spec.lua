@@ -16,6 +16,7 @@ describe("MCP AI List, the lobby add-on", function()
 	local area ---@type table the text box in the window for the instructions
 	local clipboard ---@type string?
 	local scriptsClosed ---@type fun() called as the window with the scripts would
+	local lessonsClosed ---@type fun() likewise
 	local settings = {} ---@type table<string, string>
 	local lobbyListeners ---@type table<string, function>
 	local gameName ---@type string empty in the menu
@@ -198,6 +199,23 @@ describe("MCP AI List, the lobby add-on", function()
 						scriptsClosed = onClose
 					end,
 				},
+				["LuaMenu/mcp_bridge/lessons_window.lua"] = {
+					Show = function(_, _, onClose)
+						lessonsClosed = onClose
+					end,
+				},
+				["LuaMenu/mcp_bridge/lessons.lua"] = function()
+					return function()
+						return {
+							GetForClients = function()
+								return { { id = 1, text = "Scout." } }
+							end,
+							Change = function(params)
+								return { saved = params.add }
+							end,
+						}
+					end
+				end,
 				["LuaMenu/mcp_bridge/text_area.lua"] = {
 					New = function()
 						local text = ""
@@ -418,6 +436,10 @@ describe("MCP AI List, the lobby add-on", function()
 			assert.is_nil(dialog)
 			scriptsClosed()
 			assert.is_truthy(readDialog():find(caption, 1, true))
+			press("Lessons")
+			assert.is_nil(dialog)
+			lessonsClosed()
+			assert.is_truthy(readDialog():find(caption, 1, true))
 		end
 		choose("Connect a chat...")
 		openScripts("Connect a chat to your own player")
@@ -509,6 +531,19 @@ describe("MCP AI List, the lobby add-on", function()
 		assert.is_nil(messages[2].team_id)
 		assert.is_nil(messages[2].lobby)
 		assert.are.same({}, read(1))
+	end)
+
+	it("gives the lessons with a team, and keeps new ones of any client", function()
+		openAiList(1)
+		click("mcp:any")
+		connect(1, "red", getCode("AI over MCP (1)"))
+		connect(2, "claude-code", "abc")
+		assert.are.same({ { id = 1, text = "Scout." } }, read(1)[2].lessons)
+		assert.is_nil(read(2)[2].lessons)
+		listener.onLine(2, '{"type":"request","id":4,"method":"save_lessons","params":{"add":[{"text":"Raid."}]}}')
+		local answer = read(2)[1]
+		assert.is_true(answer.ok)
+		assert.are.same({ saved = { { text = "Raid." } } }, answer.result)
 	end)
 
 	it("offers one AI over MCP in the list, and always with a code, whoever is connected", function()

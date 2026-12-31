@@ -24,6 +24,8 @@ local ClientNames = VFS.Include("LuaMenu/mcp_bridge/client_names.lua", nil, VFS.
 local ClientSetup = VFS.Include("LuaMenu/mcp_bridge/client_setup.lua", nil, VFS.RAW)
 local Codes = VFS.Include("LuaMenu/mcp_bridge/codes.lua", nil, VFS.RAW)
 local Instructions = VFS.Include("LuaMenu/mcp_bridge/instructions.lua", nil, VFS.RAW)
+local OpenLessons = VFS.Include("LuaMenu/mcp_bridge/lessons.lua", nil, VFS.RAW)
+local LessonsWindow = VFS.Include("LuaMenu/mcp_bridge/lessons_window.lua", nil, VFS.RAW)
 local Listener = VFS.Include("LuaMenu/mcp_bridge/listener.lua", nil, VFS.RAW)
 local Picks = VFS.Include("LuaMenu/mcp_bridge/picks.lua", nil, VFS.RAW)
 local ScriptsWindow = VFS.Include("LuaMenu/mcp_bridge/scripts_window.lua", nil, VFS.RAW)
@@ -80,6 +82,7 @@ local WRITE_CAPTION = "AIs may write new scripts during a match"
 local WRITE_TOOLTIP =
 	"A script commands a group of units at the speed of the game. Turned off, AIs can still run those in the list"
 local SCRIPTS_TOOLTIP = "See, edit and turn off the scripts that AIs can run"
+local LESSONS_TOOLTIP = "See, edit and turn off what AIs learned in earlier matches"
 local MOD_OPTION = "mcp_player_client"
 local SELECTOR_NAME = "mcpHelperSelector"
 local CODE_BUTTON_NAME = "mcpCodeButton"
@@ -306,11 +309,17 @@ local function showScripts(onClose)
 	ScriptsWindow.Show({ openDialog = openDialog, addButton = addButton }, onClose)
 end
 
+---What AIs learned in earlier matches.
+---@param onClose fun()?
+local function showLessons(onClose)
+	LessonsWindow.Show({ openDialog = openDialog, addButton = addButton }, isZeroK(), onClose)
+end
+
 ---How to connect an AI, with the settings to copy.
 ---@param onClose fun()?
 local function showSetup(onClose)
 	local setup = ClientSetup.Get(getPort())
-	local dialog, close, dismiss = openDialog(640, 465, onClose)
+	local dialog, close, dismiss = openDialog(740, 465, onClose)
 	local text = WG.Chili.TextBox:New({
 		x = 15,
 		right = 15,
@@ -321,25 +330,30 @@ local function showSetup(onClose)
 		parent = dialog,
 	})
 	addSwitch(dialog, 95, MAY_WRITE, 1, WRITE_CAPTION, WRITE_TOOLTIP)
-	WG.Chili.Button:New({
-		right = 5,
-		width = 95,
-		bottom = 80,
-		height = 60,
-		caption = "Scripts",
-		classname = "option_button",
-		objectOverrideFont = WG.Chobby.Configuration:GetFont(2),
-		tooltip = SCRIPTS_TOOLTIP,
-		OnClick = {
-			function()
-				dismiss()
-				showScripts(function()
-					showSetup(onClose)
-				end)
-			end,
-		},
-		parent = dialog,
-	})
+	---@param show fun(onClose: fun())
+	local function addWindow(right, caption, tooltip, show)
+		WG.Chili.Button:New({
+			right = right,
+			width = 95,
+			bottom = 80,
+			height = 60,
+			caption = caption,
+			classname = "option_button",
+			objectOverrideFont = WG.Chobby.Configuration:GetFont(2),
+			tooltip = tooltip,
+			OnClick = {
+				function()
+					dismiss()
+					show(function()
+						showSetup(onClose)
+					end)
+				end,
+			},
+			parent = dialog,
+		})
+	end
+	addWindow(105, "Scripts", SCRIPTS_TOOLTIP, showScripts)
+	addWindow(5, "Lessons", LESSONS_TOOLTIP, showLessons)
 	if setup then
 		addButton(dialog, "0%", "38%", "Copy for Claude Desktop", "action_button", function()
 			Spring.SetClipboard(setup.desktop)
@@ -512,28 +526,30 @@ local function fillConnectWindow()
 		addText(60, 40, 4, "Code: " .. clientKey)
 		addText(110, 160, 2, CODE_HELP:format(message))
 		addText(265, 60, 2, state)
-		addButton(dialog, "0%", "23%", "Copy message", "action_button", function(self)
+		addButton(dialog, "0%", "20%", "Copy message", "action_button", function(self)
 			Spring.SetClipboard(message)
 			self:SetCaption("Copied")
 		end)
-		addWindow("24%", "19%", "Instructions", editInstructions)
-		addWindow("44%", "14%", "Scripts", showScripts)
-		addWindow("59%", "22%", "First time? Set up", showSetup)
+		addWindow("21%", "17%", "Instructions", editInstructions)
+		addWindow("39%", "12%", "Scripts", showScripts)
+		addWindow("52%", "12%", "Lessons", showLessons)
+		addWindow("65%", "20%", "First time? Set up", showSetup)
 	else
 		local nextStep = window.aiName and AI_NEXT or HELPER_NEXT
 		addText(60, 200, 2, CONNECTED:format(clientName, nextStep))
-		addWindow("36%", "22%", "Instructions", editInstructions)
-		addWindow("59%", "22%", "Scripts", showScripts)
-		addButton(dialog, "0%", "35%", "Connect another chat", "option_button", function()
+		addWindow("32%", "19%", "Instructions", editInstructions)
+		addWindow("52%", "16%", "Scripts", showScripts)
+		addWindow("69%", "16%", "Lessons", showLessons)
+		addButton(dialog, "0%", "31%", "Connect another chat", "option_button", function()
 			renewCode(window.aiName)
 			fillConnectWindow()
 		end)
 	end
-	addButton(dialog, "82%", "18%", "Close", "negative_button", window.close)
+	addButton(dialog, "86%", "14%", "Close", "negative_button", window.close)
 end
 
 showConnect = function(aiName)
-	local dialog, close = openDialog(780, 400, function()
+	local dialog, close = openDialog(880, 400, function()
 		connectWindow = nil
 	end)
 	connectWindow = { dialog = dialog, aiName = aiName, close = close }
@@ -867,7 +883,12 @@ end
 ---@param client McpLobbyClient
 local function sendSeat(peerID, client)
 	local pick = offersMcp(getLobby()) and getPick(client.clientKey) or nil
-	local seat = Json.encode({ type = "seat", reason = explain(client), lobby = pick })
+	local seat = Json.encode({
+		type = "seat",
+		reason = explain(client),
+		lobby = pick,
+		lessons = pick and OpenLessons(isZeroK()).GetForClients(),
+	})
 	if seat ~= client.lastSeat then
 		client.lastSeat = seat
 		listener:send(peerID, seat)
@@ -922,12 +943,13 @@ local function onLine(peerID, line)
 	elseif not clients[peerID] then
 		greet(peerID, message)
 	elseif message.type == "request" then
-		send(peerID, {
-			type = "response",
-			id = message.id,
-			ok = false,
-			error = explain(clients[peerID]),
-		})
+		local response = { type = "response", id = message.id, ok = false, error = explain(clients[peerID]) }
+		if message.method == "save_lessons" and type(message.params) == "table" then
+			-- the player may have left a match before the client had saved what it learned
+			response.result, response.error = OpenLessons(isZeroK()).Change(message.params)
+			response.ok = response.result ~= nil
+		end
+		send(peerID, response)
 	end
 end
 
