@@ -80,7 +80,7 @@ no team. It gives the player and each AI over MCP a code of their own, of four d
 client that joins with a code sends it as its `client_key`, so the code alone says which team is its. A
 client without one gets no place in the lobby, and is told to ask the player for a code.
 
-The player's own row has a code only while help is turned on, in the setup window behind the cog on the Add AI screen. That
+The player's own row has a code only while help is turned on, in the "AI help" tab that the add-on adds to the lobby's advanced options. That
 is the engine setting `MCPPlayerHelp`, 0 unless the player turns it on. While it is off, no chat gets the player's team by
 itself, in the lobby or in the match.
 

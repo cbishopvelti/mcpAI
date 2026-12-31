@@ -37,7 +37,8 @@ If the chat has ended its turn before the match began, write: *"The match has st
 
 ## Get help with your own team instead
 
-1. In the lobby press **Add AI**, then the cog beside **AI over MCP**, and tick **AI help for me**.
+1. In the skirmish press **Adv Options** (**Options** in Zero-K), open the **AI help** tab, tick **AI help for me** and
+   press **Apply**.
 2. Your own row now has **AI help** with a code. Open it, and choose **Connect a chat...**.
 3. Copy the message into a chat, as above.
 
