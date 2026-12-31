@@ -17,11 +17,15 @@ local CROWD_RADIUS, CROWD_RADIUS_PER_ROOT = 200, 40 -- elmos
 ---@field extractsMetal boolean
 ---@field buildable table<UnitDefID, true>
 
+---@class McpDirectOrder that a member carries out, before the group has it back
+---@field isByPerson boolean
+---@field idleFrame integer? since when the unit has nothing left to do
+
 ---@class McpGroupMember
 ---@field unitID UnitID
----@field retreat "away"|"overruled"|nil overruled until it has recovered, because a direct order came after
----@field isReleased boolean whether it no longer waits where the group gathers or defends
----@field isWithPerson boolean? whether its last direct order came from a person
+---@field retreat "away"|"overruled"|nil overruled while it carries out a direct order that came after
+---@field direct McpDirectOrder?
+---@field isReleased boolean whether it went off to the attack that the group gathered for
 ---@field orderedFrame integer? when it last got a direct order
 ---@field heldBy UnitID? the gun that it was stopped in front of
 ---@field safeX number? where it last was out of reach of guns to avoid
@@ -150,14 +154,24 @@ function Troops.GetEnemies(teamID, x, z, radius)
 	end)
 end
 
+---Ends the direct order of a member, which then does again what the group does.
+---@param member McpGroupMember
+function Troops.TakeBack(member)
+	member.direct, member.heldBy = nil, nil
+	if member.retreat ~= "away" then
+		member.sentFrame = nil
+	end
+	if member.retreat == "overruled" then
+		member.retreat = "away"
+	end
+end
+
 ---Has all members take part again in what the group does.
 ---@param troops McpTroops
 function Troops.CallTogether(troops)
 	for _, member in ipairs(troops.members) do
-		member.isReleased, member.heldBy = false, nil
-		if not member.retreat then
-			member.sentFrame = nil
-		end
+		member.isReleased = false
+		Troops.TakeBack(member)
 	end
 end
 
@@ -166,7 +180,10 @@ end
 ---@return McpGroupMember[]
 function Troops.GetReady(troops)
 	return table.filterArray(troops.members, function(member)
-		return not member.isReleased and not member.retreat and Troops.GetType(member.unitID).isMobile
+		return not member.isReleased
+			and not member.direct
+			and not member.retreat
+			and Troops.GetType(member.unitID).isMobile
 	end)
 end
 

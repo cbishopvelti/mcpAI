@@ -33,8 +33,16 @@ local EVENTS = {
 	enemy_destroyed = true,
 }
 
+-- Orders that a unit gets again when it comes back. Others may be done by then, or cost a missile.
+local MAX_REPEATED = 20
+local CAN_REPEAT = { move = true, fight = true, patrol = true, guard = true, attack = true }
+
 -- What a script orders is no direct order, which would take the units from it.
-local NO_GROUPS = { onDirectOrder = function() end } --[[@as McpGroups]]
+local NO_GROUPS = {
+	onDirectOrder = function()
+		return {}
+	end,
+} --[[@as McpGroups]]
 
 ---@class McpScriptsLibrary how the scripts of all clients are kept, in LuaUI
 ---@field get fun(name: string): McpLibraryScript?
@@ -52,6 +60,8 @@ local NO_GROUPS = { onDirectOrder = function() end } --[[@as McpGroups]]
 ---@field wakeFrame number
 ---@field awaited string? the event it waits for
 ---@field news table? that event
+---@field groupOrders table[] the last one to all of its units, and those queued behind it
+---@field unitOrders table<UnitID, table[]> the same for units that got their own since
 ---@field orders integer in this second
 ---@field orderSecond integer
 ---@field messageFrames integer[] when it last told the client something
@@ -131,6 +141,65 @@ local function findEnemies(x, z, radius, teamID)
 	return enemies
 end
 
+---@param earlier table[]?
+---@param order table
+---@return table[] orders
+local function addOrder(earlier, order)
+	local orders = order.queue and table.copy(earlier or {}) or {}
+	if #orders >= MAX_REPEATED then
+		table.remove(orders, 1)
+	end
+	orders[#orders + 1] = order
+	return orders
+end
+
+---@param script McpScript
+---@param order table that worked
+---@param unitIDs UnitID[]
+---@param isForAll boolean also for units that are away on a direct order
+local function rememberOrder(script, order, unitIDs, isForAll)
+	if isForAll and not order.queue then
+		script.unitOrders = {}
+	end
+	if isForAll then
+		script.groupOrders = addOrder(script.groupOrders, order)
+		for unitID, orders in pairs(script.unitOrders) do
+			script.unitOrders[unitID] = addOrder(orders, order)
+		end
+	else
+		for _, unitID in ipairs(unitIDs) do
+			script.unitOrders[unitID] = addOrder(script.unitOrders[unitID] or script.groupOrders, order)
+		end
+	end
+end
+
+---Has units that carried out a direct order catch up with the rest, since the script may not order them again.
+---@param group string
+---@param unitIDs UnitID[]
+function Scripts:onReturned(group, unitIDs)
+	local script = self.byGroup[group]
+	if not script then
+		return
+	end
+	for _, unitID in ipairs(unitIDs) do
+		local orders = script.unitOrders[unitID] or script.groupOrders
+		local canRepeat = orders[1] ~= nil
+			and not table.any(orders, function(order)
+				-- an attack on a place can be a nuke
+				return not CAN_REPEAT[order.command] or (order.command == "attack" and not order.target_id)
+			end)
+		if canRepeat then
+			local copies = {}
+			for i, order in ipairs(orders) do
+				copies[i] = table.copy(order)
+				copies[i].unit_ids = { unitID }
+			end
+			-- it may fail, such as when the target is dead
+			Orders.give_orders(self.teamID, { orders = copies }, NO_GROUPS)
+		end
+	end
+end
+
 ---@private
 ---@param script McpScript
 ---@param orders any one order, or a list of them
@@ -142,7 +211,7 @@ function Scripts:giveOrders(script, orders)
 	end
 	local mine = self.groups:getScripted(script.group)
 	local isMine = table.toSet(mine)
-	local copies = {}
+	local copies, isForAll = {}, {}
 	for i, order in ipairs(orders.command and { orders } or orders) do
 		if type(order) ~= "table" then
 			return nil, "an order must be a table"
@@ -157,7 +226,7 @@ function Scripts:giveOrders(script, orders)
 					return isMine[unitID] ~= nil
 				end)
 			or mine
-		copies[i] = copy
+		copies[i], isForAll[i] = copy, order.unit_ids == nil
 	end
 	script.orders = script.orders + #copies
 	local answer, err = Orders.give_orders(self.teamID, { orders = copies }, NO_GROUPS)
@@ -166,6 +235,9 @@ function Scripts:giveOrders(script, orders)
 	end
 	for i, result in ipairs(answer.results) do
 		self.groups:onScriptOrder(copies[i].unit_ids)
+		if result.ok then
+			rememberOrder(script, copies[i], copies[i].unit_ids, isForAll[i])
+		end
 		-- without units left it only came too late
 		if not result.ok and copies[i].unit_ids[1] then
 			script.problem = result.error
@@ -281,6 +353,7 @@ function Scripts:run(params)
 		self.usedNames[script.name] = true
 		self:count(script.name, "matches", 1)
 	end
+	self.groups:callTogether(group)
 	-- its first steps, so that most mistakes show in the answer to the call that made them
 	local state, reason = self:step(script, frame)
 	if state == "failed" then
@@ -312,6 +385,8 @@ function Scripts:load(group, name, code, args)
 		args = args,
 		startedFrame = frame,
 		wakeFrame = frame,
+		groupOrders = {},
+		unitOrders = {},
 		orders = 0,
 		orderSecond = 0,
 		messageFrames = {},
@@ -507,7 +582,7 @@ function Scripts:tick(frame, milliseconds)
 	end
 	local due = {}
 	for _, script in pairs(self.byGroup) do
-		if frame >= script.wakeFrame then
+		if frame >= script.wakeFrame and not self.groups:isAway(script.group) then
 			due[#due + 1] = script
 		end
 	end

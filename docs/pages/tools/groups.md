@@ -3,7 +3,8 @@
 An AI takes many seconds for each step. So it names a group of its units and gives the group standing orders, which the game
 carries out by itself, about once a second.
 
-A direct order, from the AI or from you, always goes before a standing order.
+A direct order, from the AI or from you, always goes before a standing order. When the unit has carried it out, it goes back
+to its standing order.
 
 ## The standing orders
 
@@ -81,8 +82,10 @@ Each group has:
 
 ## Who goes first
 
-- After a direct order, a unit no longer gathers, defends or scouts until the AI adds it to the group again.
-- A unit that was retreating and gets a direct order does not retreat again before it has recovered.
+- After a direct order, a unit goes back to its standing order or script, once it has been idle for 5 seconds. After an
+  order from you, it waits 30 seconds.
+- `patrol` and `guard` never end, so the AI has to add such a unit to the group again.
+- To leave a unit where it is, the AI removes it from the group.
 - An order to a whole `group` leaves out the members that are retreating.
 - `avoid_guns` lets a `fight` or `attack` go ahead when it leads to a place within the gun's reach.
 - Builders stay away from a site while armed enemies reach it.

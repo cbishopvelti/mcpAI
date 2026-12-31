@@ -924,15 +924,19 @@ describe("MCP Bridge gadget", function()
 				assert(response.ok, response.error)
 			end)
 
-			it("does not call a unit idle that waits for its group, until a person orders it", function()
-				assert.equal(0xF00D, registered)
-				assert.same({}, call("get_summary").result.idle_builders)
-				gadget:UnitCommand(11, BUILDER, RED, 10, {}, {}, 1, -1, true, true)
-				gadget:UnitCommand(11, BUILDER, RED, FIRE_STATE, {}, {}, 1, 0, true, false)
-				assert.same({}, call("get_summary").result.idle_builders)
-				gadget:UnitCommand(11, BUILDER, RED, 10, {}, {}, 1, 0, true, false)
-				assert.same({ 11 }, call("get_summary").result.idle_builders)
-			end)
+			it(
+				"does not call a unit idle that waits for its group, or that its group has back after an order from a person",
+				function()
+					assert.equal(0xF00D, registered)
+					assert.same({}, call("get_summary").result.idle_builders)
+					gadget:UnitCommand(11, BUILDER, RED, 10, {}, {}, 1, -1, true, true)
+					gadget:UnitCommand(11, BUILDER, RED, FIRE_STATE, {}, {}, 1, 0, true, false)
+					assert.is_nil(call("list_groups").result.groups[1].on_direct_orders)
+					gadget:UnitCommand(11, BUILDER, RED, 10, {}, {}, 1, 0, true, false)
+					assert.equal(1, call("list_groups").result.groups[1].on_direct_orders)
+					assert.same({}, call("get_summary").result.idle_builders)
+				end
+			)
 
 			it("keeps the groups while LuaUI reloads, but not for a new seat", function()
 				local before = seats
