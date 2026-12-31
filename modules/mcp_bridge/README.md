@@ -443,7 +443,8 @@ meanwhile. This is in `idle_units.lua`, and it leaves the player's own team alon
 - A builder helps the nearest factory at work within 1500 elmos, or else the nearest builder at work, 3 seconds after it
   has run out of orders.
 - When an enemy that moves on the ground hits something of the team, armed units without orders within 1500 elmos of both
-  fight it, or go to what was hit when they cannot see by whom, and go back 10 seconds after the last hit. They stay when the enemies there are worth more than 1.5
+  fight it, or go to what was hit when they cannot see by whom, and go back 10 seconds after the last hit, or once
+  an enemy has drawn them more than 1500 elmos away. They stay when the enemies there are worth more than 1.5
   times their metal, and so do units told to hold their position.
 
 They still count as idle: `unit_idle`, `army_idle` and `idle_builders` name them, and standing orders use them. Any order

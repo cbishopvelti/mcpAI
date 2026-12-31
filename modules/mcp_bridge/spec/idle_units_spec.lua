@@ -1,7 +1,7 @@
 local SpecEnv = VFS.Include("spec/support/spec_env.lua")
 
 local BUILDER, FACTORY, TANK, GUN, PLANE = 1, 2, 3, 4, 5
-local FIGHT, REMOVE, GUARD, MOVE, REPAIR = 16, 2, 25, 10, 40
+local FIGHT, REMOVE, GUARD, MOVE, REPAIR, ATTACK = 16, 2, 25, 10, 40, 20
 local SHIFT, META = 32, 4
 local TEAM, ENEMY = 3, 4
 local HIDDEN_GUN = 50
@@ -43,7 +43,7 @@ describe("MCP bridge units without orders", function()
 		local kinds = { [BUILDER] = "builder", [FACTORY] = "factory" }
 		env = SpecEnv.new({
 			Game = { gameSpeed = 30, mapSizeX = 8000, mapSizeZ = 8000 },
-			CMD = { FIGHT = FIGHT, REMOVE = REMOVE, GUARD = GUARD, OPT_META = META, OPT_INTERNAL = 8 },
+			CMD = { FIGHT = FIGHT, MOVE = MOVE, REMOVE = REMOVE, GUARD = GUARD, OPT_META = META, OPT_INTERNAL = 8 },
 			UnitDefs = {
 				[BUILDER] = { name = "armck", speed = 40, canAssist = true },
 				[FACTORY] = { name = "armlab", speed = 0, isFactory = true },
@@ -182,7 +182,7 @@ describe("MCP bridge units without orders", function()
 	end)
 
 	it("still counts as idle one that helps, but not one with a client's order", function()
-		add(1, BUILDER, 0, 0, { queue = { { REPAIR, 8 }, { GUARD, META } } })
+		add(1, BUILDER, 0, 0, { queue = { { REPAIR, 0 }, { GUARD, META } } })
 		add(2, BUILDER, 0, 0, { queue = { { GUARD, 0 } } })
 		add(3, TANK, 0, 0, { queue = { { FIGHT, META }, { MOVE, SHIFT } } })
 		add(4, GUN, 0, 0, { queue = { { FIGHT, META } } })
@@ -219,6 +219,23 @@ describe("MCP bridge units without orders", function()
 		run(12, 20)
 		assert.equal(1, #messages)
 		assert.same({ 1000, 10, 1000 }, messages[1].params)
+	end)
+
+	it("remembers its place while the game has it attack, and lets no enemy draw it far from there", function()
+		add(1, TANK, 1000, 1000)
+		add(9, TANK, 2000, 1000, { team = ENEMY })
+		run(1, 1)
+		idleUnits:onHit(1, 9, 30)
+		run(2, 2)
+		units[1].x, units[1].queue = 2600, { { ATTACK, 0 }, { FIGHT, META } }
+		messages = {}
+		run(3, 3)
+		assert.equal(1, #messages)
+		assert.equal(MOVE, messages[1].commandID)
+		assert.same({ 1000, 10, 1000 }, messages[1].params)
+		idleUnits:onHit(1, 9, 90)
+		run(4, 6)
+		assert.equal(1, #messages)
 	end)
 
 	it("goes to what is hit when it does not see by whom, unless that is a building seen earlier", function()
