@@ -33,11 +33,21 @@ local MAX_LISTED_SCRIPTS = 30 -- for a client, which reads them all
 
 local NO_TEAM_FREE = 'No team is free for you. The "AI players" panel in the game shows a code for each team that is: '
 	.. "ask the player for it, and join again with it. They can also pick you there by name."
+local NO_AI_TEAM = "This match has no team for you, and none can be added while it runs. Ask the player to add an AI over MCP in the "
+	.. "lobby and start a new match. The lobby shows a code for it: join again with that."
+local CODE_NOT_HERE = "This match was started without the code %s, and none can be added while it runs. If the player made the code "
+	.. "in the lobby after the start, it is for the next match. Tell them to leave this match and press Start in the lobby. "
+	.. "Do not join again: you get your team when that match loads. They may have to write to you then."
+local CODE_NOT_HERE_BUT_OTHERS =
+	' Or, to play in this match, they can give you a code that the "AI players" panel in the game shows.'
+local CODE_TAKEN = "Another chat already plays the team with the code %s. Ask the player to end that chat, or to pick you for the team "
+	.. 'in the "AI players" panel in the game.'
 local TEAM_TAKEN = "The player took your team away, and gives out teams in the MCP panel."
 
 ---@class McpClient
 ---@field clientID integer
 ---@field name string unique among the clients
+---@field code string? from the lobby, that it joined with
 ---@field isSettled boolean whether it was told its first seat
 
 -- LuaUI reloads between two updates of the gadget, which knows by this that the seats are gone only for a moment.
@@ -94,6 +104,25 @@ local function getTeamName(teamID)
 	return Teams.GetName(teamID) or ("Team " .. teamID)
 end
 
+---@param code string? that the client joined with
+---@return string
+local function explainNoTeam(code)
+	local hasFreeCode = false
+	for _, teamID in ipairs(playableTeamIDs) do
+		if code and chosenKeys[teamID] == code then
+			return CODE_TAKEN:format(code)
+		end
+		local _, _, isDead = Spring.GetTeamInfo(teamID, false)
+		if Codes.IsCode(chosenKeys[teamID]) and not isDead and not seats:ofTeam(teamID) then
+			hasFreeCode = true
+		end
+	end
+	if code then
+		return CODE_NOT_HERE:format(code) .. (hasFreeCode and CODE_NOT_HERE_BUT_OTHERS or "")
+	end
+	return hasFreeCode and NO_TEAM_FREE or NO_AI_TEAM
+end
+
 ---@param clientID integer
 ---@param seat McpSeat?
 local function onSeatChanged(clientID, seat)
@@ -114,7 +143,7 @@ local function onSeatChanged(clientID, seat)
 		})
 	else
 		log(client.name .. " has no team")
-		send(clientID, { type = "seat", reason = client.isSettled and TEAM_TAKEN or NO_TEAM_FREE })
+		send(clientID, { type = "seat", reason = client.isSettled and TEAM_TAKEN or explainNoTeam(client.code) })
 	end
 	client.isSettled = true
 end
@@ -186,6 +215,7 @@ local function greet(clientID, hello)
 	clients[clientID] = {
 		clientID = clientID,
 		name = ClientNames.MakeUnique(hello.name, isTaken),
+		code = Codes.IsCode(hello.client_key) and hello.client_key or nil,
 		isSettled = false,
 	}
 	if hello.reports_activity == true then

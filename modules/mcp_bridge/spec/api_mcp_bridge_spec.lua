@@ -300,6 +300,26 @@ describe("MCP Listener widget", function()
 			assert.are.equal(OWN_TEAM, connect(3, nil, "help", "1605").team_id)
 		end)
 
+		it("tells a client with a code why it has no team", function()
+			modOptions = { mcp_player_client = "none" }
+			luaAIs, engineAIs = {}, { [RED] = "BARb" }
+			start()
+			local reason = connect(1, nil, "late", "8483").reason
+			assert.is_truthy(reason:find("started without the code 8483", 1, true))
+			assert.is_nil(reason:find("panel", 1, true))
+			assert.is_truthy(connect(2).reason:find("add an AI over MCP in the lobby", 1, true))
+
+			engineAIs = { [RED] = "NullAI", [BLUE] = "NullAI" }
+			chosenKeys = { [RED] = "4827", [BLUE] = "4828" }
+			start()
+			assert.are.equal(RED, connect(1, nil, "red", "4827").team_id)
+			assert.is_truthy(connect(2, nil, "again", "4827").reason:find("Another chat already plays", 1, true))
+			assert.is_truthy(connect(3, nil, "late", "8483").reason:find("a code that the", 1, true))
+			assert.is_truthy(connect(4).reason:find("No team is free for you", 1, true))
+			connect(5, nil, "blue", "4828")
+			assert.is_nil(connect(6, nil, "later", "8484").reason:find("panel", 1, true))
+		end)
+
 		it("tells each client what it is for", function()
 			chosenKeys = { [RED] = "4827", [BLUE] = "4828" }
 			modOptions = { mcp_player_client = "1605" }
