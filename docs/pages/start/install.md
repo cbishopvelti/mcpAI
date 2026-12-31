@@ -1,5 +1,7 @@
 # Install
 
+This is for Beyond All Reason. For Zero-K, see [its own page](zero-k.md).
+
 ## What you need
 
 - **Beyond All Reason**, as you play it now. The add-on works with the released game and with its source code.

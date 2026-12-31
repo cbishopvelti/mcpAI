@@ -1,5 +1,5 @@
 site_name: MCP AI for Beyond All Reason
-site_description: Let Claude and other AIs play Beyond All Reason over MCP
+site_description: Let Claude and other AIs play Beyond All Reason and Zero-K over MCP
 site_url: https://cbishopvelti.github.io/mcpAI/
 repo_url: https://github.com/cbishopvelti/mcpAI
 repo_name: cbishopvelti/mcpAI
@@ -73,6 +73,7 @@ nav:
       - Install: start/install.md
       - Connect your AI: start/connect.md
       - Your first match: start/first-match.md
+      - Zero-K: start/zero-k.md
   - Play:
       - Codes and the lobby: play/lobby.md
       - Instructions for a chat: play/instructions.md

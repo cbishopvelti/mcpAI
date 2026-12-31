@@ -6,7 +6,7 @@ hide:
 # MCP AI for Beyond All Reason
 
 Let Claude, or any other AI that speaks [MCP](https://modelcontextprotocol.io/), play
-[Beyond All Reason](https://www.beyondallreason.info/). Each chat commands a team of its own, or helps you with yours. You
+[Beyond All Reason](https://www.beyondallreason.info/) or [Zero-K](https://zero-k.info/). Each chat commands a team of its own, or helps you with yours. You
 set it up in the lobby, talk to it in its chat, and play with or against it.
 
 ![A match with an AI over MCP, shown in the AI players panel](images/match.webp)
@@ -20,6 +20,10 @@ set it up in the lobby, talk to it in its chat, and play with or against it.
 - **[Play your first match](start/first-match.md)**
 
     From the lobby to the first orders.
+
+- **[Play Zero-K](start/zero-k.md)**
+
+    The same add-on works there. What differs, and how to set it up.
 
 - **[See what the AI can do](tools/index.md)**
 
@@ -59,4 +63,5 @@ It hears what happens through [updates](tools/updates.md), which come on a sched
 
 !!! note "How far it has been tested"
 
-    Full matches have been played with Claude Desktop on Linux. Windows has not been tried yet.
+    Full matches of Beyond All Reason have been played with Claude Desktop on Linux. Zero-K works with scripted players, but no AI
+    has played a match there yet. Windows has not been tried.

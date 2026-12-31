@@ -1,5 +1,9 @@
 # The AI players panel
 
+!!! note
+
+    Only Beyond All Reason has this panel. [Zero-K](../start/zero-k.md#what-is-different) does not.
+
 The panel shows in every match in which AIs can play. Drag it by its title, and press the minus to fold it.
 
 ![The panel with two warnings](../images/warning-not-playing.png){ width="340" }

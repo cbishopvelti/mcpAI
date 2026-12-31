@@ -199,7 +199,9 @@ def fill_instructions(role: str) -> str:
 
 
 def fill_guide(prefix: str) -> str:
-    """The strategy guide with the units of one faction, as in `{{ guide arm }}`."""
+    """The strategy guide with the units of one faction, as in `{{ guide arm }}`, or the one of Zero-K."""
+    if prefix == "zero_k":
+        return fill_zero_k_guide()
     text = (MODULE / "guide.lua").read_text(encoding="utf-8")
     guide = re.search(r"local TEXT = \[\[\n(.*?)\]\]", text, re.DOTALL)
     units = re.search(rf"\t{prefix} = \{{\n(\t\tsilo.*?)\n\t\}}", text, re.DOTALL)
@@ -213,6 +215,14 @@ def fill_guide(prefix: str) -> str:
         return f" ({names[match[1]]})"
 
     return f"```text\n{re.sub(r'{(\w+)}', name, guide[1])}\n```"
+
+
+def fill_zero_k_guide() -> str:
+    text = (MODULE / "zero_k" / "guide.lua").read_text(encoding="utf-8")
+    guide = re.search(r"local TEXT = \[\[\n(.*?)\]\]", text, re.DOTALL)
+    if not guide:
+        raise PluginError("There is no guide for Zero-K")
+    return f"```text\n{guide[1]}\n```"
 
 
 FILLERS = {

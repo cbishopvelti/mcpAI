@@ -4,7 +4,7 @@ An AI plays through these tools. You never call them yourself, but it helps to k
 
 The description and the parameters of each tool are what the AI gets, taken from the
 [server's code](https://github.com/cbishopvelti/mcpAI/blob/main/server/src/bar_mcp/tools.py) when this site is built. "You" in
-them is the AI. The examples are from a match on the map Supreme Isthmus, with the longer ones cut.
+them is the AI. The examples are from a match of Beyond All Reason on the map Supreme Isthmus, with the longer ones cut.
 
 | Tool | What it is for |
 | --- | --- |
@@ -43,7 +43,8 @@ them is the AI. The examples are from a match on the map Supreme Isthmus, with t
 `z` to the south. A map is often 6,000 to 16,000 elmos wide.
 
 **Units** have an ID while they live, such as `1680`, and a type with an internal name, such as `armflash` for a Blitz. Names
-of the Armada begin with `arm`, of the Cortex with `cor`, and of the Legion with `leg`.
+of the Armada begin with `arm`, of the Cortex with `cor`, and of the Legion with `leg`. Zero-K has no factions, and names such as
+`factorycloak`.
 
 **Time** is in seconds of the game.
 

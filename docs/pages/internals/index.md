@@ -24,6 +24,9 @@ The repository is an archive that the engine puts on top of the game's own files
 with `mutator0=MCP AI for Beyond All Reason;`, which the lobby add-on writes for every skirmish and scenario, and never for a match
 with other people. It replaces no file of the game, so updates of the game go on as always.
 
+[Zero-K](../start/zero-k.md) runs on the same engine, so all this is the same there. What differs between the games is in
+`game_facts.lua` and `ui_facts.lua`, with the versions for Zero-K in `modules/mcp_bridge/zero_k`.
+
 On the team of an AI over MCP, the lobby puts the engine's `NullAI`, which does nothing and leaves the units to the chat.
 
 {{ section README.md # What it needs from the game }}
