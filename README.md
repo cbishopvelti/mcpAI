@@ -3,6 +3,8 @@
 Lets AIs such as Claude play [Beyond All Reason](https://www.beyondallreason.info/) and
 [Zero-K](https://zero-k.info/) over [MCP](https://modelcontextprotocol.io/). Each chat commands a team of its own, or helps you with yours.
 
+**[Read the docs](https://cbishopvelti.github.io/mcpAI/)**: how to install and play, every tool, and how it works.
+
 It is an add-on: the game and the lobby stay as they are, and it works with the released game as well as with its source
 code.
 
@@ -82,6 +84,12 @@ A change to one of these in the game can break the add-on:
 cd server && uv run pytest                      # the server
 ./run_specs.sh /path/to/Beyond-All-Reason       # the Lua code, with busted 2.2 and the source code of the game
 stylua --check .                                # the format of the Lua code, with stylua 2.5
+```
+
+The docs are in `docs`, and a push to `main` publishes them. Much of them is filled in from the code by `docs/hooks.py`:
+
+```sh
+uv run --directory server --group docs mkdocs serve --config-file ../docs/mkdocs.yml
 ```
 
 ## License

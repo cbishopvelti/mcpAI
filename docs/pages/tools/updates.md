@@ -1,0 +1,188 @@
+# Joining and updates
+
+A chat takes a team, then acts and waits by turns until the match is over.
+
+```mermaid
+sequenceDiagram
+    participant You
+    participant AI
+    participant Game
+    You->>AI: Join with the code 4827
+    AI->>Game: join
+    Game-->>AI: seat: your team and instructions
+    AI->>Game: wait_for_update
+    Game-->>AI: game_start
+    loop until game_over
+        AI->>Game: get_…, list_…
+        AI->>Game: give_orders with then_wait
+        Game-->>AI: results, then the next update
+    end
+```
+
+## `join`
+
+With `--chats`, as in Claude Desktop:
+
+{{ tool join }}
+
+Without `--chats`, as in Claude Code, where the session has a player from the start:
+
+{{ tool join_with_code }}
+
+??? example "Result, in the lobby"
+
+    ```json
+    {
+      "player": "Claude",
+      "reason": "seat",
+      "seat": {
+        "tell_user": "Before any other call, write to the user in one sentence that you are connected in the lobby and will play the AI AIoverMCP(1).",
+        "status": "The player picked you to play as \"AIoverMCP(1)\", on Team 2. The match has not started.",
+        "lobby": {
+          "role": "ai",
+          "name": "AIoverMCP(1)",
+          "team": 2,
+          "faction": "Random",
+          "map": "Avalanche 3.4",
+          "instructions": "You play this AI on your own, and you play to win. ...",
+          "players": [
+            { "name": "Player", "team": 1, "faction": "Armada", "is_ai": false },
+            { "name": "AIoverMCP(1)", "team": 2, "faction": "Random", "is_ai": true }
+          ]
+        }
+      }
+    }
+    ```
+
+### Seats
+
+A `seat` tells an AI which team it has. It comes with `join`, and later with an update or after the result of any tool, whenever
+that changes.
+
+| Field | Meaning |
+| --- | --- |
+| `team_id`, `team_name`, `map` | The team in the match |
+| `role` | `ai` when it plays an AI, `helper` when it helps you |
+| `instructions` | How [you want it to behave](../play/instructions.md) |
+| `lobby` | The match has not started. This has the place that you gave it, and the others |
+| `tell_user` | What it should tell you first, because you cannot see in the chat that it is connected |
+| `loaded` | The match comes from a [saved game](../play/saves.md), and from which second it goes on |
+| `problem` | It has no team, and why |
+
+## `wait_for_update`
+
+{{ tool wait_for_update }}
+
+??? example "The first update of a match"
+
+    ```json
+    {
+      "reason": "event",
+      "summary": {
+        "time": 20, "started": true, "over": false, "paused": false, "speed": 1,
+        "team_id": 0, "faction": "armada", "wind": 9.42,
+        "metal": { "current": 1000, "storage": 1000, "income": 2, "expense": 0, "pull": 0 },
+        "energy": { "current": 1000, "storage": 1000, "income": 30, "expense": 0, "pull": 0 },
+        "own_units": { "armcom": 1 },
+        "under_construction": 0,
+        "idle_builders": [1680],
+        "idle_factories": [],
+        "visible_enemies": [],
+        "remembered_enemies": []
+      },
+      "events": [
+        { "event": "game_start", "time": 0 },
+        { "event": "unit_idle", "time": 0, "x": 710, "z": 7109, "units": { "armcom": [1680] } }
+      ]
+    }
+    ```
+
+??? example "A later one"
+
+    ```json
+    {
+      "reason": "event",
+      "changes": {
+        "time": 105,
+        "idle_factories": [22467],
+        "own_units": { "armvp": 1 },
+        "metal": { "current": 729, "storage": 1250, "pull": 31, "income": 8.9 },
+        "energy": { "current": 994, "storage": 1102, "pull": 91, "income": 106 }
+      },
+      "events": [
+        { "event": "unit_finished", "time": 104, "x": 1008, "z": 7104, "units": { "armvp": [22467] } },
+        { "event": "unit_idle", "time": 105, "x": 1008, "z": 7104, "units": { "armvp": [22467] } }
+      ]
+    }
+    ```
+
+### How long it waits
+
+110 seconds at most, unless the AI gives another time up to 120. With `--chats` it waits 30 seconds until the chat has a team,
+and while several chats play. When nothing came, the result is `{"timed_out": true}`.
+
+### `then_wait`
+
+`give_orders`, `set_group` and `run_script` can wait too: with `then_wait: true` they return the next update under `update`. This saves a
+step. They return at once when an order failed.
+
+## Events
+
+An update carries all events since the last one. Those of one type within 1000 elmos of each other become one: it has `units`
+in place of the single `unit_id` and `name`, and `under_attack` has `hits` in place of `count`.
+
+{{ table modules/mcp_bridge/README.md # Updates, widget to server # `event` }}
+
+`attackers` lists the enemies that did it, as far as the team can tell. `unknown_attacker` says that there were others.
+
+By default these send an update at once: `game_start`, `game_over`, `under_attack`, `unit_idle`, `unit_destroyed`,
+`factory_blocked`, `standing_order_ended`, `group_empty`, and all about scripts, missiles and nukes. Unarmed buildings have to
+be hit three times. The others wait for the next update.
+
+??? example "An attack on an extractor"
+
+    ```json
+    {
+      "event": "unit_destroyed", "time": 324, "x": 576, "z": 6224,
+      "units": { "armmex": 1 },
+      "attackers": [{ "unit_id": 2685, "name": "corgator", "x": 743, "z": 6249 }]
+    }
+    ```
+
+## `set_updates`
+
+{{ tool set_updates }}
+
+## `set_game_speed`
+
+{{ tool set_game_speed }}
+
+## `leave`
+
+Only with `--chats`. A chat also leaves after 30 minutes without a call, or after 6 hours if it has a code.
+
+{{ tool leave }}
+
+## Channel mode
+
+In Claude Code, the game can wake the AI. The server then pushes updates into the session through a
+[channel](https://code.claude.com/docs/en/channels), a research preview of Claude Code, and `wait_for_update` and `then_wait` are left out.
+
+1. Add `--channel` to the end of the command:
+
+    ```sh
+    claude mcp add beyond-all-reason -- uv run --directory /path/to/games/mcpAI.sdd/server bar-mcp --channel
+    ```
+
+2. Start Claude Code with:
+
+    ```sh
+    claude --dangerously-load-development-channels server:beyond-all-reason
+    ```
+
+Without that option Claude Code drops the updates and says nothing, and it ignores the option in `-p` mode. The server sends the next
+update once Claude has made no call for 5 seconds.
+
+!!! note
+
+    Channel mode is tested against the protocol only, not yet in a full match.

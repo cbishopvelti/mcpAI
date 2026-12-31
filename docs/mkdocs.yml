@@ -1,0 +1,98 @@
+site_name: MCP AI for Beyond All Reason
+site_description: Let Claude and other AIs play Beyond All Reason and Zero-K over MCP
+site_url: https://cbishopvelti.github.io/mcpAI/
+repo_url: https://github.com/cbishopvelti/mcpAI
+repo_name: cbishopvelti/mcpAI
+edit_uri: edit/main/docs/pages/
+docs_dir: pages
+strict: true
+
+theme:
+  name: material
+  font: false # no requests to Google
+  icon:
+    logo: material/robot-outline
+    repo: fontawesome/brands/github
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: blue grey
+      accent: light blue
+      toggle:
+        icon: material/weather-night
+        name: Dark
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: blue grey
+      accent: light blue
+      toggle:
+        icon: material/weather-sunny
+        name: Light
+  features:
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - navigation.footer
+    - content.code.copy
+    - content.action.edit
+    - search.suggest
+    - search.highlight
+
+plugins:
+  - search
+
+hooks:
+  - hooks.py
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+
+validation:
+  links:
+    anchors: warn
+    unrecognized_links: warn
+
+nav:
+  - Home: index.md
+  - Get started:
+      - Install: start/install.md
+      - Connect your AI: start/connect.md
+      - Your first match: start/first-match.md
+      - Zero-K: start/zero-k.md
+  - Play:
+      - Codes and the lobby: play/lobby.md
+      - Instructions for a chat: play/instructions.md
+      - The AI players panel: play/panel.md
+      - Several AIs at once: play/several-ais.md
+      - The script library: play/scripts.md
+      - Saved games and replays: play/saves.md
+      - What a match costs: play/usage.md
+      - Settings: play/settings.md
+      - Troubleshooting: play/troubleshooting.md
+  - Tools:
+      - Overview: tools/index.md
+      - Joining and updates: tools/updates.md
+      - Reading the game: tools/queries.md
+      - Giving orders: tools/orders.md
+      - Groups and standing orders: tools/groups.md
+      - Scripts: tools/scripts.md
+      - Strategy guide: tools/guide.md
+  - Internals:
+      - How it works: internals/index.md
+      - Protocol: internals/protocol.md
+      - Development: internals/development.md

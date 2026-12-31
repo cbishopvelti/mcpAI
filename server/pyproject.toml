@@ -12,6 +12,7 @@ bar-mcp = "bar_mcp.server:main"
 
 [dependency-groups]
 dev = ["pytest>=9"]
+docs = ["mkdocs-material>=9.8.3,<10"]
 
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]
