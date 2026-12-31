@@ -28,6 +28,7 @@ local library = ScriptLibrary(require("modules/mcp_bridge/scripts/ready_made"))
 local PROTOCOL = 2
 local DEFAULT_PORT = 51235
 local CHECK_SECONDS = 1
+local START_SECONDS = 60 -- in which the gadget tells a new client of the start of the match
 local MAX_LISTED_SCRIPTS = 30 -- for a client, which reads them all
 
 local NO_TEAM_FREE = 'No team is free for you. The "AI players" panel in the game shows a code for each team that is: '
@@ -107,6 +108,7 @@ local function onSeatChanged(clientID, seat)
 			team_id = seat.teamID,
 			team_name = getTeamName(seat.teamID),
 			role = role,
+			starting = Spring.GetGameFrame() < START_SECONDS * Game.gameSpeed,
 			loaded = loaded,
 			instructions = Instructions.Get(role, role == "ai" and Teams.GetInstructions(seat.teamID) or nil),
 		})

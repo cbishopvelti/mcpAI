@@ -17,6 +17,9 @@ describe("MCP bridge updates", function()
 			isIdle = function(unitID)
 				return idle[unitID] == true
 			end,
+			getOpening = function()
+				return { spots = 3 }
+			end,
 			send = function(message)
 				sent[#sent + 1] = message
 			end,
@@ -49,7 +52,7 @@ describe("MCP bridge updates", function()
 
 	it("sends a waking event as soon as the gap since the last update allows", function()
 		runTo(30)
-		updates:record({ event = "unit_destroyed", unit_id = 1, name = "armpw", x = 1, z = 1 }, 31 * SECOND)
+		updates:record({ event = "group_empty", group = "army" }, 31 * SECOND)
 		runTo(39, 31)
 		assert.equal(1, #sent)
 		runTo(40, 40)
@@ -66,11 +69,87 @@ describe("MCP bridge updates", function()
 		assert.equal(2, sent[2].events[1].count)
 	end)
 
+	it("tells of the start of the match at once, with what the first orders need", function()
+		updates:record({ event = "game_start" }, 0)
+		runTo(1)
+		assert.equal("game_start", sent[1].events[1].event)
+		assert.same({ spots = 3 }, sent[1].opening)
+		updates:record({ event = "group_empty", group = "army" }, 2 * SECOND)
+		runTo(10, 2)
+		assert.equal(1, #sent)
+		runTo(11, 11)
+		assert.is_nil(sent[2].opening)
+	end)
+
+	it("hurries only as long as an event is worth it", function()
+		idle[7] = true
+		updates:record({ event = "unit_idle", unit_id = 7, name = "armvp", x = 1, z = 1 }, 1)
+		updates:hurry()
+		runTo(1)
+		assert.equal(1, #sent)
+
+		updates:record({ event = "unit_idle", unit_id = 8, name = "armvp", x = 1, z = 1 }, 2 * SECOND)
+		updates:hurry()
+		runTo(2, 2)
+		updates:record({ event = "group_empty", group = "army" }, 3 * SECOND)
+		runTo(10, 3)
+		assert.equal(1, #sent)
+	end)
+
+	local function hit(x, second, isMinor)
+		updates:record({ event = "under_attack", name = "armpw", x = x, z = 10 }, second * SECOND, isMinor)
+		updates:tick(second * SECOND)
+	end
+
+	it("tells of a new fight at once, and of the hits that follow in it after the gap", function()
+		runTo(30)
+		hit(10, 31)
+		assert.equal(2, #sent)
+		hit(500, 32)
+		assert.equal(2, #sent)
+		hit(5000, 33)
+		assert.equal(3, #sent)
+		runTo(63, 34)
+		assert.equal(4, #sent)
+		hit(10, 64)
+		assert.equal(5, #sent)
+	end)
+
+	it("tells of an attack on a minor building at once when it goes on", function()
+		runTo(30)
+		hit(10, 31, true)
+		hit(10, 32, true)
+		assert.equal(1, #sent)
+		hit(10, 33, true)
+		assert.equal(2, #sent)
+	end)
+
+	it("sends updates fast while the client steers a fight, and then as before", function()
+		runTo(30)
+		assert.is_nil(updates:setMicro(10, 30 * SECOND))
+		hit(10, 31)
+		hit(10, 32)
+		assert.equal(3, #sent)
+		runTo(37, 33)
+		assert.equal(4, #sent)
+		runTo(40, 38)
+		hit(10, 41)
+		assert.equal(4, #sent)
+
+		updates:setMicro(100, 41 * SECOND)
+		updates:setMicro(0, 41 * SECOND)
+		runTo(46, 42)
+		assert.equal(4, #sent)
+		for _, seconds in ipairs({ -1, 301, "10" }) do
+			assert.matches("micro_seconds must be", updates:setMicro(seconds, 0))
+		end
+	end)
+
 	it("restarts the schedule after an update that an event caused", function()
 		updates:record({ event = "game_start" }, 0)
-		runTo(39)
+		runTo(30)
 		assert.equal(1, #sent)
-		runTo(40, 40)
+		runTo(31, 31)
 		assert.equal(2, #sent)
 	end)
 

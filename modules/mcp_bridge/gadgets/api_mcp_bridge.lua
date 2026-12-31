@@ -109,9 +109,11 @@ end
 
 local EnemyMemory = require("modules/mcp_bridge/enemy_memory")
 local FactoryExits = require("modules/mcp_bridge/factory_exits")
+local FirstProduction = require("modules/mcp_bridge/first_production")
 local Flights = require("modules/mcp_bridge/missile_flights")
 local GameFacts = require("modules/mcp_bridge/game_facts")
 local Groups = require("modules/mcp_bridge/groups")
+local Opening = require("modules/mcp_bridge/opening")
 local Orders = require("modules/mcp_bridge/orders")
 local Queries = require("modules/mcp_bridge/queries")
 local Scripts = require("modules/mcp_bridge/scripts/runner")
@@ -142,12 +144,14 @@ local KEPT_VERSION = 1 -- to be raised when the tables of groups, standing order
 -- These change what a saved game keeps, and are worth a copy at once.
 local KEPT_METHODS = { set_group = true, run_script = true, stop_script = true, set_updates = true }
 
+-- A client that gets its team this soon after the start hears of the start as if it had been there. The widget has the same.
+local START_FRAMES = 60 * GAME_SPEED
+
 local MINOR_KINDS = { economy = true, building = true }
 
 -- In force only while a client has a team, because most games have none.
 local EVENT_CALLINS = {
 	"GameFrame",
-	"GameStart",
 	"GameOver",
 	"TeamDied",
 	"UnitFinished",
@@ -167,7 +171,9 @@ local EVENT_CALLINS = {
 ---@field factoryExits McpFactoryExits
 ---@field groups McpGroups
 ---@field scripts McpScripts
+---@field awaitsStart boolean
 ---@field wasIdle table<UnitID, boolean>
+---@field isNewFactory table<UnitID, true> finished with nothing to make, and not reported yet
 ---@field lastSpotted table<UnitID, integer> frame at which an enemy last came into sight
 ---@field isGameOverSent boolean
 ---@field lastError string? logged already
@@ -267,6 +273,9 @@ local function newView(seat)
 		groups:import(kept.groups)
 		EnemyMemory.Import(teamID, kept.memories)
 	end
+	if not earlier.groups then
+		FirstProduction.Import(teamID, kept and kept.productions)
+	end
 	groups:connect({ isIdle = isIdle, record = record })
 	local scripts = earlier.scripts or Scripts.new(teamID, groups, library)
 	scripts:connect(record)
@@ -277,11 +286,22 @@ local function newView(seat)
 		isIdle = function(unitID)
 			return isIdle(unitID) and not groups:isStandingBy(unitID)
 		end,
+		getOpening = function()
+			return Opening.Describe(teamID, Queries)
+		end,
 		send = function(message)
 			Script.LuaUI.McpDeliver(seat.clientID, message, seat.seatID)
 		end,
 	})
-	updates:restart(Spring.GetGameFrame())
+	local frame = Spring.GetGameFrame()
+	updates:restart(frame)
+	if not earlier.updates and frame > 0 then
+		if not kept and frame < START_FRAMES then
+			record({ event = "game_start" })
+		else
+			updates:hurry() -- the client has heard nothing yet, so its first news need not wait
+		end
+	end
 	if earlier.updates then
 		updates:configure(earlier.updates:getSettings())
 	end
@@ -299,7 +319,9 @@ local function newView(seat)
 		factoryExits = FactoryExits.new(),
 		groups = groups,
 		scripts = scripts,
+		awaitsStart = frame <= 0,
 		wasIdle = {},
+		isNewFactory = {},
 		lastSpotted = {},
 		isGameOverSent = false,
 		kept = {},
@@ -318,6 +340,7 @@ local function keep(view)
 		state = Snapshot.Encode({
 			version = KEPT_VERSION,
 			groups = view.groups:export(),
+			productions = FirstProduction.Export(teamID),
 			memories = EnemyMemory.Export(teamID),
 			settings = view.updates:getSettings(),
 			scripts = scripts,
@@ -424,7 +447,13 @@ function methods.list_scripts(teamID, params)
 end
 
 function methods.set_updates(teamID, params)
-	return views[teamID].updates:configure(params)
+	local updates = views[teamID].updates
+	local frame = Spring.GetGameFrame()
+	local microErr = params.micro_seconds ~= nil and updates:setMicro(params.micro_seconds, frame)
+	if microErr then
+		return nil, microErr
+	end
+	return updates:configure(params)
 end
 
 ---@class McpRequest
@@ -522,7 +551,11 @@ local function recordNewlyIdle(view)
 			idle[unitID] = true
 			if not view.wasIdle[unitID] then
 				recordUnit(view, "unit_idle", unitID)
+				if view.isNewFactory[unitID] then
+					view.updates:hurry()
+				end
 			end
+			view.isNewFactory[unitID] = nil
 		end
 	end
 	view.wasIdle = idle
@@ -749,6 +782,11 @@ end
 function gadget:GameFrame(frame)
 	local count = table.count(views)
 	for _, view in pairs(views) do
+		if view.awaitsStart then
+			-- the engine's own GameStart does not come in Zero-K
+			view.awaitsStart = false
+			view.updates:record({ event = "game_start" }, frame)
+		end
 		try(view, view.scripts.tick, view.scripts, frame, SCRIPT_MILLISECONDS / count)
 	end
 	if frame % GAME_SPEED == 0 then
@@ -768,13 +806,6 @@ function gadget:GameFrame(frame)
 	end
 end
 
-function gadget:GameStart()
-	local frame = Spring.GetGameFrame()
-	for _, view in pairs(views) do
-		view.updates:record({ event = "game_start" }, frame)
-	end
-end
-
 function gadget:GameOver(winningAllyTeams)
 	for _, view in pairs(views) do
 		sendGameOver(view, table.contains(winningAllyTeams, view.allyTeamID))
@@ -787,9 +818,32 @@ function gadget:TeamDied(teamID)
 	end
 end
 
-function gadget:UnitFinished(unitID, _, unitTeam)
-	if views[unitTeam] then
-		recordUnitAs(views[unitTeam], "unit_finished", unitID)
+---Has a new factory make what the client planned for it.
+---@param view McpTeamView
+---@param unitID UnitID
+---@param unitDefID UnitDefID
+local function startFactory(view, unitID, unitDefID)
+	local teamID = view.seat.teamID
+	local x, _, z = Spring.GetUnitPosition(unitID)
+	local produce = FirstProduction.Take(teamID, UnitDefs[unitDefID].name, x, z)
+	if not produce then
+		view.isNewFactory[unitID] = true
+		return
+	end
+	local orders = {}
+	for i, item in ipairs(produce) do
+		orders[i] = { unit_ids = { unitID }, command = "produce", name = item.name, count = item.count }
+	end
+	Orders.give_orders(teamID, { orders = orders }, view.groups)
+end
+
+function gadget:UnitFinished(unitID, unitDefID, unitTeam)
+	local view = views[unitTeam]
+	if view then
+		recordUnitAs(view, "unit_finished", unitID)
+		if UnitDefs[unitDefID].isFactory then
+			try(view, startFactory, view, unitID, unitDefID)
+		end
 	end
 end
 
@@ -852,6 +906,7 @@ function gadget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, _, attack
 			EnemyMemory.Forget(teamID, unitID)
 		end
 		view.lastSpotted[unitID] = nil
+		view.isNewFactory[unitID] = nil
 	end
 end
 

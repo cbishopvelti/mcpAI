@@ -211,6 +211,44 @@ def test_the_llm_is_to_tell_the_user_once_that_the_match_has_started():
     asyncio.run(scenario())
 
 
+def test_the_start_of_the_match_comes_with_what_the_first_orders_need():
+    async def scenario():
+        async with match() as (_, player, client):
+            opening = {"builders": [{"unit_id": 7}], "metal_spots": [[1, 2]]}
+            await player.send(update("game_start", reason="event", opening=opening))
+            await player.send(update("under_attack", reason="event", time=1))
+            news = await call(client, "wait_for_update")
+            assert news["opening"] == opening
+            assert news["next_step"] == game_module.FIRST_ORDERS
+
+            await player.send(seat(2, role="helper", instructions="Do as you are told."))
+            await player.send(update("game_start", reason="event", opening=opening))
+            news = await call(client, "wait_for_update")
+            assert "match has started" in news["tell_user"]
+            assert not {"opening", "next_step"} & set(news)
+
+    asyncio.run(scenario())
+
+
+def test_the_team_and_the_start_right_after_it_take_one_step(monkeypatch):
+    async def scenario():
+        async with match() as (_, player, client):
+            waiting = asyncio.create_task(call(client, "wait_for_update"))
+            await player.send(seat(2, starting=True))
+            await asyncio.sleep(0.1)
+            assert not waiting.done()
+            await player.send(update("game_start", reason="event"))
+            news = await waiting
+            assert news["seat"] == told(2)
+            assert news["events"] == [{"event": "game_start"}]
+
+            monkeypatch.setattr(server_module, "START_SECONDS", 0.1)
+            await player.send(seat(3, starting=True))
+            assert await call(client, "wait_for_update") == {"reason": "seat", "seat": told(3)}
+
+    asyncio.run(scenario())
+
+
 def test_a_long_wait_ends_before_the_client_cuts_it_off(monkeypatch):
     monkeypatch.setattr("bar_mcp.server.MAX_WAIT_SECONDS", 0.05)
 

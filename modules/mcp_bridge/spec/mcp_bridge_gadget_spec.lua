@@ -16,6 +16,7 @@ describe("MCP Bridge gadget", function()
 	local idle ---@type table<integer, boolean>
 	local readAs ---@type integer? the team that CallAsTeam runs for
 	local given ---@type table[]
+	local ordered ---@type table[]
 	local frame ---@type integer
 	local players ---@type table<integer, { spectator: boolean, team: integer }>
 	local env ---@type table
@@ -142,13 +143,24 @@ describe("MCP Bridge gadget", function()
 						error("boom")
 					end,
 				},
-				["modules/mcp_bridge/orders.lua"] = {},
+				["modules/mcp_bridge/opening.lua"] = {
+					Describe = function(teamID)
+						return { team = teamID }
+					end,
+				},
+				["modules/mcp_bridge/orders.lua"] = {
+					give_orders = function(teamID, params)
+						idle[params.orders[1].unit_ids[1]] = nil
+						ordered[#ordered + 1] = { teamID = teamID, orders = params.orders }
+						return { results = {} }
+					end,
+				},
 				["modules/mcp_bridge/unit_kinds.lua"] = {
 					GetKind = function(unitDefID)
 						return ({ [BUILDER] = "builder", [FACTORY] = "factory" })[unitDefID] or "combat"
 					end,
 					NeedsOrders = function(unitDefID)
-						return unitDefID == BUILDER
+						return unitDefID == BUILDER or unitDefID == FACTORY
 					end,
 				},
 				["common/stateCommandIDs.lua"] = { [FIRE_STATE] = true },
@@ -315,8 +327,8 @@ describe("MCP Bridge gadget", function()
 
 	before_each(function()
 		seats = { { seatID = 1, teamID = RED, clientID = 51 }, { seatID = 2, teamID = BLUE, clientID = 52 } }
-		requests, delivered, idle, given = {}, {}, {}, {}
-		frame, mayWrite = 300, 1
+		requests, delivered, idle, given, ordered = {}, {}, {}, {}, {}
+		frame, mayWrite = 3000, 1
 		runID, loadTold, rulesParams, receive = "first", nil, {}, nil
 		players = { [0] = { spectator = false, team = HUMAN_TEAM } }
 		units = {
@@ -458,9 +470,84 @@ describe("MCP Bridge gadget", function()
 			frame = 0
 			start(false)
 			gadget:Update()
-			gadget:GameStart()
+			gadget:GameFrame(0)
 			gadget:UnitFinished(21, TANK, BLUE)
 			assert.same({ [51] = { "game_start" }, [52] = { "game_start", "unit_finished" } }, eventsByClient())
+		end)
+
+		it("tells a client that comes just after the start of it, and a later one its first news at once", function()
+			frame = 60
+			start(false)
+			gadget:Update()
+			gadget:GameFrame(90)
+			assert.equal("game_start", delivered[1].message.events[1].event)
+
+			delivered, frame = {}, 9000
+			start(false)
+			gadget:Update()
+			gadget:UnitDestroyed(12, TANK, RED)
+			gadget:GameFrame(9030)
+			assert.equal("unit_destroyed", delivered[1].message.events[1].event)
+		end)
+
+		describe("with a factory that is finished", function()
+			local PRODUCE = { { name = "armck", count = 2 }, { name = "armstump" } }
+
+			before_each(function()
+				start(false)
+				units[41] = { team = RED, def = FACTORY, seenBy = {} }
+				idle[41] = true
+			end)
+
+			local function finish()
+				gadget:Update()
+				gadget:UnitFinished(41, FACTORY, RED)
+				gadget:GameFrame(frame + 30)
+			end
+
+			it("tells the client at once that it has nothing to make", function()
+				finish()
+				assert.equal("unit_idle", delivered[1].message.events[2].event)
+				assert.same({}, ordered)
+			end)
+
+			it("has it make what the client planned for it, once", function()
+				gadget:Update()
+				local firstProduction = SpecEnv.include(env, "modules/mcp_bridge/first_production.lua")
+				firstProduction.Plan(RED, "armvp", 10, 20, PRODUCE)
+				finish()
+				assert.same({
+					{
+						teamID = RED,
+						orders = {
+							{ unit_ids = { 41 }, command = "produce", name = "armck", count = 2 },
+							{ unit_ids = { 41 }, command = "produce", name = "armstump" },
+						},
+					},
+				}, ordered)
+				assert.same({}, delivered)
+				gadget:UnitFinished(41, FACTORY, RED)
+				assert.equal(1, #ordered)
+			end)
+
+			it("keeps the plan in a saved game, and drops it with the client", function()
+				gadget:Update()
+				SpecEnv.include(env, "modules/mcp_bridge/first_production.lua").Plan(RED, "armvp", 10, 20, PRODUCE)
+				gadget:GameFrame(300)
+				frame = 900
+				local before = env.GG
+				start(false)
+				assert.are_not.equal(before, env.GG)
+				finish()
+				assert.equal(1, #ordered)
+
+				SpecEnv.include(env, "modules/mcp_bridge/first_production.lua").Plan(RED, "armvp", 10, 20, PRODUCE)
+				seats = {}
+				gadget:Update()
+				seats = { { seatID = 9, teamID = RED, clientID = 51 } }
+				finish()
+				assert.equal(1, #ordered)
+			end)
 		end)
 
 		it("keeps an error of one team from the updates of the others, and from its own later ones", function()

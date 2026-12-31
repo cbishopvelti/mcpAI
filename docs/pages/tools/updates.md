@@ -73,17 +73,25 @@ that changes.
 
 {{ tool wait_for_update }}
 
-The update with `game_start` has a `tell_user`, so that the chat says when the match has started. It can only do so if it is
-waiting at that moment, or waits later.
+The update with `game_start` comes at once. It has a `tell_user`, so that the chat says when the match has started, which it can only
+do if it is waiting at that moment, or waits later. `opening` has what the first orders need: the builders, what they can build, and
+the nearest free metal spots. `next_step` tells the AI to order first and read later. A helper gets neither of the two, because the first
+orders are yours to give.
 
 ??? example "The first update of a match"
 
     ```json
     {
       "tell_user": "Before any other call, write to the user in one sentence that the match has started.",
+      "next_step": "The match is running, and your builder stands idle until you order something. ...",
+      "opening": {
+        "builders": [{ "unit_id": 1680, "name": "armcom", "x": 710, "z": 7109, "build_options": ["armsolar", "armwin", "armmex", "armlab", "armvp"] }],
+        "metal_spots": [[816, 7072], [528, 7168], [800, 7424]],
+        "wind_min": 3, "wind_max": 17
+      },
       "reason": "event",
       "summary": {
-        "time": 20, "started": true, "over": false, "paused": false, "speed": 1,
+        "time": 1, "started": true, "over": false, "paused": false, "speed": 1,
         "team_id": 0, "faction": "armada", "wind": 9.42,
         "metal": { "current": 1000, "storage": 1000, "income": 2, "expense": 0, "pull": 0 },
         "energy": { "current": 1000, "storage": 1000, "income": 30, "expense": 0, "pull": 0 },
@@ -146,7 +154,11 @@ in place of the single `unit_id` and `name`, and `under_attack` has `hits` in pl
 
 By default these send an update at once: `game_start`, `game_over`, `under_attack`, `unit_idle`, `unit_destroyed`,
 `factory_blocked`, `standing_order_ended`, `group_empty`, and all about scripts, missiles and nukes. Unarmed buildings have to
-be hit three times. The others wait for the next update.
+be hit three times. The others wait for the next update. Two updates are at least 20 seconds apart, except for the start of the
+match, a new fight, a new factory with nothing to make, and news of nukes. The hits that follow in the same fight wait for the 20 seconds.
+
+When a fight decides much, the AI can steer it closely: with `micro_seconds` in [`set_updates`](#set_updates), updates come 1 second after an
+event and every 5 seconds without one, until that time is over. This costs more tokens, so it is meant for the moments that matter.
 
 ??? example "An attack on an extractor"
 

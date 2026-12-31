@@ -31,7 +31,16 @@ local EVENT_NAMES = {
 }
 
 -- These do not wait for the least time between updates.
-local URGENT = { enemy_nuke_launched = true, missile_result = true }
+local URGENT = { game_start = true, enemy_nuke_launched = true, missile_result = true }
+
+-- The first of these in a place is news that does not wait either. Those that follow in the same fight do.
+local ALARMS = { under_attack = true, unit_destroyed = true }
+local FIGHT_RADIUS = 1500 -- elmos
+local FIGHT_SECONDS = 30 -- without a hit, after which the next one is a new fight
+
+-- While the client steers a fight itself
+local MICRO_INTERVAL, MICRO_GAP = 5, 1 -- seconds
+local MAX_MICRO_SECONDS = 300
 
 local MERGED = { enemy_nuke_launched = true }
 local MERGED_BY_AREA = { under_attack = true }
@@ -58,6 +67,8 @@ local LIMITS = {
 ---@field private wakePending boolean
 ---@field private isUrgent boolean
 ---@field private lastSentFrame integer
+---@field private fights { x: number, z: number, frame: integer }[] with the frame of the last hit
+---@field private microUntil integer frame
 ---@field private resourceStates table<string, "low"|"full"|nil>
 local Updates = {}
 Updates.__index = Updates
@@ -66,6 +77,7 @@ Updates.__index = Updates
 ---@field getSummary fun(): table
 ---@field isIdle fun(unitID: UnitID): boolean
 ---@field send fun(message: table)
+---@field getOpening fun(): table? what the client needs for its first orders
 
 ---@param callbacks McpUpdatesCallbacks
 ---@return McpUpdates
@@ -75,6 +87,8 @@ function Updates.new(callbacks)
 		settings = { interval_seconds = 60, min_gap_seconds = 20, wake_on = {} },
 		resourceStates = {},
 		lastSentFrame = 0,
+		fights = {},
+		microUntil = 0,
 	}, Updates)
 	self:clear()
 	self:configure({
@@ -113,7 +127,19 @@ end
 function Updates:restart(frame)
 	self:clear()
 	self.resourceStates = {}
+	self.fights = {}
 	self.lastSentFrame = frame
+end
+
+---Has updates come fast for a while, and then as before by itself.
+---@param seconds any 0 ends it
+---@param frame integer
+---@return string? err
+function Updates:setMicro(seconds, frame)
+	if type(seconds) ~= "number" or seconds < 0 or seconds > MAX_MICRO_SECONDS then
+		return "micro_seconds must be a number from 0 to " .. MAX_MICRO_SECONDS
+	end
+	self.microUntil = frame + seconds * Game.gameSpeed
 end
 
 ---@param params table
@@ -188,6 +214,40 @@ local function addAttacker(event, attacker)
 	end
 end
 
+---@private
+---@param x number
+---@param z number
+---@param frame integer
+---@return boolean isNew whether this hit begins a fight
+function Updates:noteFight(x, z, frame)
+	for i = #self.fights, 1, -1 do
+		local fight = self.fights[i]
+		if frame - fight.frame > FIGHT_SECONDS * Game.gameSpeed then
+			table.remove(self.fights, i)
+		elseif (fight.x - x) ^ 2 + (fight.z - z) ^ 2 <= FIGHT_RADIUS ^ 2 then
+			fight.x, fight.z, fight.frame = x, z, frame -- it may move
+			return false
+		end
+	end
+	self.fights[#self.fights + 1] = { x = x, z = z, frame = frame }
+	return true
+end
+
+---@private
+---@param event table an earlier one, if this hit was merged into that
+---@param x number?
+---@param z number?
+---@param frame integer
+function Updates:raiseAlarm(event, x, z, frame)
+	if not ALARMS[event.event] or not self.wakes[event.event] or not x or not z then
+		return
+	end
+	local isWorthIt = not self.minor[event] or event.count >= MINOR_HITS
+	if isWorthIt and self:noteFight(x, z, frame) then
+		self:hurry()
+	end
+end
+
 ---@param event table `event`, plus the fields the protocol lists for it; `name` instead of `names`, and one
 --- `attacker` for `attackers`
 ---@param frame integer
@@ -213,6 +273,7 @@ function Updates:record(event, frame, isMinor)
 		if earlier.names and not table.contains(earlier.names, event.name) then
 			earlier.names[#earlier.names + 1] = event.name
 		end
+		self:raiseAlarm(earlier, event.x, event.z, frame)
 		return
 	end
 
@@ -233,6 +294,12 @@ function Updates:record(event, frame, isMinor)
 		self.dropped = self.dropped + 1
 	end
 	self.events[#self.events + 1] = event
+	self:raiseAlarm(event, event.x, event.z, frame)
+end
+
+---Sends the next update without waiting for the least time between two, if an event is still worth it.
+function Updates:hurry()
+	self.isUrgent = true
 end
 
 ---@param resource "metal"|"energy"
@@ -265,7 +332,11 @@ end
 ---@param frame integer
 function Updates:send(reason, frame)
 	local events = {}
+	local opening
 	for _, event in ipairs(self.events) do
+		if event.event == "game_start" then
+			opening = self.callbacks.getOpening()
+		end
 		if event.event ~= "unit_idle" or self.callbacks.isIdle(event.unit_id) then
 			events[#events + 1] = event
 		end
@@ -276,6 +347,7 @@ function Updates:send(reason, frame)
 		summary = self.callbacks.getSummary(),
 		events = events,
 		dropped_events = self.dropped,
+		opening = opening,
 	})
 	self:clear()
 	self.lastSentFrame = frame
@@ -305,14 +377,19 @@ end
 ---@param frame integer
 function Updates:tick(frame)
 	local elapsed = (frame - self.lastSentFrame) / Game.gameSpeed
-	if self.wakePending and (self.isUrgent or elapsed >= self.settings.min_gap_seconds) then
+	local interval, gap = self.settings.interval_seconds, self.settings.min_gap_seconds
+	if frame < self.microUntil then
+		interval, gap = math.min(interval, MICRO_INTERVAL), math.min(gap, MICRO_GAP)
+	end
+	if self.wakePending and (self.isUrgent or elapsed >= gap) then
 		self.wakePending = self:hasWakingEvent()
 		if self.wakePending then
 			self:send("event", frame)
 			return
 		end
+		self.isUrgent = false
 	end
-	if elapsed >= self.settings.interval_seconds then
+	if elapsed >= interval then
 		self:send("schedule", frame)
 	end
 end

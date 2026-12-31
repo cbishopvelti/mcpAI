@@ -189,6 +189,11 @@ class ListFeatures(Params):
     limit: Annotated[int | None, Field(ge=1, description="Areas or features. Default 50")] = None
 
 
+class Production(Params):
+    name: UnitName
+    count: Annotated[int | None, Field(ge=1, le=100, description="Default 1")] = None
+
+
 class Order(Params):
     unit_ids: Annotated[
         list[int] | None, Field(min_length=1, description="Your own units that carry out the order")
@@ -231,6 +236,10 @@ class Order(Params):
     facing: Facing | None = None
     count: Annotated[int | None, Field(ge=0, le=100, description="For produce, or for build up to 20: default 1. For stockpile, required")] = None
     first: Annotated[bool | None, Field(description="For produce: ahead of the rest of the queue")] = None
+    then_produce: Annotated[
+        list[Production] | None,
+        Field(min_length=1, max_length=20, description="For build of a factory: what it makes as soon as it is finished"),
+    ] = None
     state: (
         Literal["hold_fire", "return_fire", "fire_at_will", "hold_position", "maneuver", "roam"] | None
     ) = None
@@ -254,6 +263,8 @@ class GiveOrders(ActingParams):
     - build: `name`, `x`, `z`, optional `count`, `radius` (default 600) and `facing`. For builders. Each building goes to
       the nearest legal place within `radius` of `x`, `z`, clear of all that is queued, and an extractor to the nearest
       free spot, so roughly the right position is enough. All `unit_ids` build it together.
+      Give a factory `then_produce`, such as `[{"name": "armck", "count": 2}]`: it starts on that the moment it is
+      finished. Without it, it stands idle until you have heard of it and answered.
     - produce: `name`, optional `count`. For factories; added to the end of the queue. `first: true` puts it right
       behind the unit under construction, for something urgent, and makes it once even if the factory repeats.
     - stockpile: `count`, how many missiles a silo or an anti-nuke keeps. It builds them by itself, and starts with its
@@ -487,13 +498,24 @@ class ListScripts(Params):
 
 
 class SetUpdates(Params):
-    """Change when you get an update about the game. Returns the settings now in force."""
+    """Change when you get an update about the game. Returns the settings now in force.
+
+    To steer a fight yourself, set `micro_seconds` along with your first orders in it, and then go on with short give_orders
+    and `then_wait`. Do so when it decides much, such as your commander in danger or your main attack. Every step costs the
+    user, so let set_group and run_script have the rest.
+    """
+
+    micro_seconds: Annotated[
+        float | None,
+        Field(ge=0, le=300, description="For so many game seconds, updates come 1 second after an event, and every 5 seconds "
+              "without one. Then it ends by itself. 0 ends it now"),
+    ] = None
 
     interval_seconds: Annotated[
         float | None, Field(ge=5, le=600, description="Game seconds between scheduled updates. Starts at 60")
     ] = None
     min_gap_seconds: Annotated[
-        float | None, Field(ge=1, le=120, description="Least seconds between two updates. Starts at 20")
+        float | None, Field(ge=1, le=120, description="Least seconds between two updates. Starts at 20. A new fight, the start of the match, a new idle factory and nukes do not wait for it")
     ] = None
     wake_on: Annotated[
         list[EventName] | None,
@@ -530,7 +552,7 @@ class WaitForUpdate(Params):
     """Wait for the next update about the game, and return it.
 
     Returns at once if something happened since you last called. The first update has the `summary` that get_summary
-    gives. Later ones have `changes`: what differs from the update before, with the new number of each type of unit that
+    gives, and the one with game_start an `opening` with what your first orders need. Later ones have `changes`: what differs from the update before, with the new number of each type of unit that
     changed. `expense` is only given when it is less than `pull`. `events` in one area are merged, with the place and
     time of the first. An update has a `seat` when your team has changed. Unless your `instructions` say
     otherwise, call this whenever you have nothing left to do. After a game_over event, do what `next_step` says. If it times out, `problem` says why you cannot play, if you cannot.

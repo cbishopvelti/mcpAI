@@ -3,12 +3,14 @@
 
 local BuildPlaces = require("modules/mcp_bridge/build_places")
 local BuildSites = require("modules/mcp_bridge/build_sites")
+local FirstProduction = require("modules/mcp_bridge/first_production")
 local Missiles = require("modules/mcp_bridge/missiles")
 local OrderMessage = require("modules/mcp_bridge/order_message")
 
 local MAX_ORDERS = 100
 local MAX_PRODUCE = 100
 local MAX_BUILD = 20
+local MAX_PRODUCTIONS = 20
 local MAX_BUILD_RADIUS = 2000
 local DEFAULT_BUILD_RADIUS = 600
 local DEFAULT_UNLOAD_RADIUS = 100
@@ -301,6 +303,35 @@ local function readMakers(order, unitIDs, wantFactory)
 	return unitDef.id, makers
 end
 
+---@param order table
+---@param factoryDefID UnitDefID
+---@return McpProduction[]? produce what the new factory is to make, nil when the order leaves it open or is bad
+---@return string? err
+local function readProductions(order, factoryDefID)
+	local produce = order.then_produce
+	if produce == nil then
+		return nil
+	elseif not isFactoryByDefID[factoryDefID] then
+		return nil, order.name .. " is no factory, so it takes no then_produce"
+	elseif type(produce) ~= "table" or #produce == 0 or #produce > MAX_PRODUCTIONS then
+		return nil, "then_produce must be a list of 1 to " .. MAX_PRODUCTIONS .. " unit types"
+	end
+	local productions = {}
+	for i, item in ipairs(produce) do
+		local name = type(item) == "table" and item.name
+		local unitDef = type(name) == "string" and UnitDefNames[name]
+		if not unitDef or not (buildableByDefID[factoryDefID] or {})[unitDef.id] then
+			return nil, ("%s cannot produce %s"):format(order.name, tostring(name))
+		end
+		local count = item.count or 1
+		if not isInteger(count) or count < 1 or count > MAX_PRODUCE then
+			return nil, "count must be a whole number from 1 to " .. MAX_PRODUCE
+		end
+		productions[i] = { name = name, count = count }
+	end
+	return productions
+end
+
 ---Puts each building on the nearest legal place, because the LLM cannot see what is in the way.
 ---@return integer? unitCount
 ---@return string? err
@@ -319,6 +350,10 @@ local function giveBuild(teamID, order, unitIDs)
 		return nil, "facing must be 0, 1, 2 or 3"
 	elseif not isInteger(count) or count < 1 or count > MAX_BUILD then
 		return nil, "count must be a whole number from 1 to " .. MAX_BUILD
+	end
+	local productions, productionsErr = readProductions(order, unitDefID)
+	if productionsErr then
+		return nil, productionsErr
 	end
 	local around = { x = area[1], z = area[3], radius = math.min(area[4], MAX_BUILD_RADIUS) }
 
@@ -340,6 +375,9 @@ local function giveBuild(teamID, order, unitIDs)
 		local params = { x, Spring.GetGroundHeight(x, z), z, facing }
 		send(teamID, makers, -unitDefID, params, isReplacing and {} or { "shift" })
 		places[i] = { x, z }
+		if isFactoryByDefID[unitDefID] then
+			FirstProduction.Plan(teamID, order.name, x, z, productions)
+		end
 	end
 	return #makers, nil, { places = places }
 end

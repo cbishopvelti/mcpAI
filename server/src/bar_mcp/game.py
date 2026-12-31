@@ -10,7 +10,7 @@ import json
 import logging
 import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from bar_mcp.digest import digest_update
@@ -23,7 +23,7 @@ HOST = "127.0.0.1"
 DEFAULT_PORT = 51235
 MAX_LINE = 1024 * 1024
 
-RETRY_DELAY = 2.0
+RETRY_DELAY = 0.5  # a match starts a moment after it begins to listen
 REJECTED_RETRY_DELAY = 10.0
 WELCOME_TIMEOUT = 10.0
 REQUEST_TIMEOUT = 30.0
@@ -50,6 +50,13 @@ LOADED = (
 # The chat shows the user nothing of an update, and an LLM left to itself starts playing without a word.
 MATCH_STARTED = "Before any other call, write to the user in one sentence that the match has started."
 
+FIRST_ORDERS = (
+    "The match is running, and your builder stands idle until you order something. Unless your `instructions` say otherwise, "
+    "give your first orders in this step, before you look anything up or plan further. Keep them short, for they take you time "
+    "to write: extractors with one `build` and a `count` at the nearest of `metal_spots`, a little energy, then a factory "
+    "with `then_produce`, all but the first with `queue: true`. What else you want to read, call side by side with that."
+)
+
 
 class GameError(Exception):
     """A failure the LLM should read."""
@@ -73,6 +80,8 @@ class Seat:
     role: Any = None
     instructions: Any = None
     loaded: Any = None  # {"id", "time"} when the match comes from a saved game
+    # Whether news of the start of the match may follow. The same team later is no other seat.
+    starting: bool = field(default=False, compare=False)
 
 
 class Inbox:
@@ -89,12 +98,13 @@ class Inbox:
         self._update: dict[str, Any] | None = None
         self._known_summary: dict[str, Any] | None = None
         self._filled = asyncio.Event()
+        self._updated = asyncio.Event()
 
     def clear(self) -> None:
         """Forget everything, as if the LLM had just come."""
         self.seat = self.lobby = self._told_seat = self._told_pick = self._told_place = self._update = self._known_summary = None
         self.over_since = None
-        self._filled.clear()
+        self._note_filled()
 
     def set_seat(self, seat: Seat | None, reason: str = "", lobby: dict[str, Any] | None = None) -> None:
         """`lobby` is the team that the player picked for the LLM, before the match."""
@@ -118,7 +128,9 @@ class Inbox:
             self.over_since = time.monotonic()
         dropped = message.get("dropped_events") or 0
         reason = message.get("reason", "schedule")
+        earlier_opening = None
         if self._update is not None:
+            earlier_opening = self._update.get("opening")
             events = self._update["events"] + events
             dropped += self._update["dropped_events"]
             if self._update["reason"] == "event":
@@ -130,11 +142,26 @@ class Inbox:
             "events": events[excess:],
             "dropped_events": dropped + excess,
         }
+        if opening := message.get("opening") or earlier_opening:
+            self._update["opening"] = opening
         self._note_filled()
 
     async def wait(self) -> None:
         """Return once there is something to take."""
         await self._filled.wait()
+
+    async def wait_for_start(self, seconds: float) -> None:
+        """Return once there is an update, when all there is to take is a team in a match that is just starting.
+
+        A match mostly starts right after its teams are given. The LLM would be busy with the news of its team just then.
+        """
+        if self.seat is None or not self.seat.starting or self.seat == self._told_seat:
+            return
+        try:
+            async with asyncio.timeout(seconds):
+                await self._updated.wait()
+        except TimeoutError:
+            pass
 
     def take(self) -> dict[str, Any] | None:
         news = self.take_seat() or {}
@@ -144,6 +171,9 @@ class Inbox:
             self._known_summary = self._update["summary"]
             if any(event.get("event") == "game_start" for event in news["events"]):
                 news = {"tell_user": MATCH_STARTED} | news
+                # A helper leaves the first orders to the user.
+                if "opening" in self._update and self.seat is not None and self.seat.role != "helper":
+                    news |= {"opening": self._update["opening"], "next_step": FIRST_ORDERS}
         self._update = None
         self._note_filled()
         return news or None
@@ -192,6 +222,10 @@ class Inbox:
             self._filled.set()
         else:
             self._filled.clear()
+        if self._update is not None:
+            self._updated.set()
+        else:
+            self._updated.clear()
 
 
 class Game:
@@ -368,6 +402,7 @@ class Game:
                 message.get("role"),
                 message.get("instructions"),
                 message.get("loaded"),
+                message.get("starting") is True,
             )
         )
 
