@@ -23,6 +23,9 @@ FILES = {
     "scripts/ready_made.lua": "mcp_bridge/ready_made.lua",
     "lobby/text_area.lua": "mcp_bridge/text_area.lua",
     "lobby/text_editor.lua": "mcp_bridge/text_editor.lua",
+    # The engine looks for mouse pointers only in `anims`, next to the lobby's folder.
+    "lobby/anims/mcp_text_24_0.png": "../anims/mcp_text_24_0.png",
+    "lobby/anims/mcp_text_36_0.png": "../anims/mcp_text_36_0.png",
 }
 CONFIG = "Config/IGL_data.lua"
 # The lobby's own switch for widgets that did not come with it, for which it has no button.
