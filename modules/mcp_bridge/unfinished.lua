@@ -17,7 +17,8 @@ end
 ---@return boolean
 local function isFollowing(unitID, isLeaving)
 	for _, command in ipairs(Spring.GetUnitCommands(unitID, -1) or {}) do
-		if command.id == CMD.GUARD and isLeaving[command.params[1]] then
+		local leaderID = command.id == CMD.GUARD and command.params[1]
+		if leaderID and (isLeaving[leaderID] or BuildSites.IsLeaving(leaderID)) then
 			return true
 		end
 	end
@@ -29,7 +30,7 @@ end
 ---@return boolean
 local function isLookedAfter(siteID, stayingIDs)
 	for _, unitID in ipairs(stayingIDs) do
-		if Spring.GetUnitIsBuilding(unitID) == siteID then
+		if Spring.GetUnitIsBuilding(unitID) == siteID and not BuildSites.IsLeaving(unitID) then
 			return true
 		end
 	end
@@ -38,6 +39,47 @@ local function isLookedAfter(siteID, stayingIDs)
 	local site = { defID = Spring.GetUnitDefID(siteID), x = x, z = z, facing = Spring.GetUnitBuildFacing(siteID) or 0 }
 	local queued = BuildSites.FindOverlap(BuildSites.GetQueued(stayingIDs), site)
 	return queued ~= nil and queued.defID == site.defID
+end
+
+---@param teamID TeamID
+---@param isLeaving table<UnitID, true>
+---@return UnitID[] stayingIDs builders that keep to what they do, though not those that follow one that leaves
+local function getStaying(teamID, isLeaving)
+	return table.filterArray(Spring.GetTeamUnits(teamID), function(unitID)
+		local unitDef = UnitDefs[Spring.GetUnitDefID(unitID)]
+		return (unitDef.buildSpeed or 0) > 0 and not isLeaving[unitID] and not isFollowing(unitID, isLeaving)
+	end)
+end
+
+---The nearest building of this type that the team has begun near there.
+---@param teamID TeamID
+---@param unitDefID UnitDefID
+---@param area MCPArea
+---@param canUse fun(siteID: UnitID): boolean
+---@param leavingIDs UnitID[]? who is about to get other orders. With it, only what nobody else is at counts
+---@return UnitID? siteID
+function Unfinished.Find(teamID, unitDefID, area, canUse, leavingIDs)
+	local isLeaving = leavingIDs and table.toSet(leavingIDs)
+	local stayingIDs ---@type UnitID[]?
+	local nearest, nearestDistance
+	for _, unitID in ipairs(Spring.GetUnitsInCylinder(area.x, area.z, area.radius, teamID)) do
+		if
+			Spring.GetUnitDefID(unitID) == unitDefID
+			and Spring.GetUnitIsBeingBuilt(unitID)
+			and not Spring.GetUnitIsDead(unitID)
+			and canUse(unitID)
+		then
+			local x, _, z = Spring.GetUnitPosition(unitID)
+			local distance = math.distance2dSquared(x, z, area.x, area.z)
+			if not nearest or distance < nearestDistance then
+				stayingIDs = stayingIDs or (isLeaving and getStaying(teamID, isLeaving)) or {}
+				if not isLookedAfter(unitID, stayingIDs) then
+					nearest, nearestDistance = unitID, distance
+				end
+			end
+		end
+	end
+	return nearest
 end
 
 ---What nobody builds any more once these units have other orders.
@@ -58,13 +100,7 @@ function Unfinished.FindAbandoned(teamID, unitIDs, isKnown)
 	if not sites[1] then
 		return nil
 	end
-	local stayingIDs = {}
-	for _, unitID in ipairs(Spring.GetTeamUnits(teamID)) do
-		local unitDef = UnitDefs[Spring.GetUnitDefID(unitID)]
-		if (unitDef.buildSpeed or 0) > 0 and not isLeaving[unitID] and not isFollowing(unitID, isLeaving) then
-			stayingIDs[#stayingIDs + 1] = unitID
-		end
-	end
+	local stayingIDs = getStaying(teamID, isLeaving)
 	local abandoned = {}
 	for _, siteID in ipairs(sites) do
 		if not isLookedAfter(siteID, stayingIDs) then

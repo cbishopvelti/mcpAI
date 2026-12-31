@@ -95,7 +95,12 @@ describe("MCP bridge groups", function()
 				envDamageTypes = { Killed = KILLED, Reclaimed = RECLAIMED, KilledByLua = KILLED_BY_LUA },
 			},
 			UnitDefs = {
-				[BUILDER] = { name = "armck", speed = 30, buildOptions = { MEX, SOLAR, NANO }, canReclaim = true },
+				[BUILDER] = {
+					name = "armck",
+					speed = 30,
+					buildOptions = { MEX, SOLAR, NANO, TURRET },
+					canReclaim = true,
+				},
 				[FACTORY] = { name = "armlab", isFactory = true, buildOptions = { TANK } },
 				[TANK] = { name = "armstump", speed = 60, maxWeaponRange = 350, metalCost = 200 },
 				[MEX] = { name = "armmex", extractsMetal = 0.001 },
@@ -118,6 +123,7 @@ describe("MCP bridge groups", function()
 				armstump = { id = TANK },
 				armsolar = { id = SOLAR },
 				armnanotc = { id = NANO },
+				corllt = { id = TURRET },
 			},
 			Script = {
 				LuaUI = {
@@ -153,11 +159,24 @@ describe("MCP bridge groups", function()
 				},
 				["modules/mcp_bridge/build_sites.lua"] = { Remember = function() end },
 				["modules/mcp_bridge/reach.lua"] = {
-					CanBuildAt = canBuildAt,
-					Split = function(unitIDs, x, z)
-						return table.filterArray(unitIDs, function(unitID)
-							return canBuildAt(unitID, x, z)
+					GetNearestPlace = function(unitID, places)
+						local near = table.filterArray(places, function(place)
+							return canBuildAt(unitID, place.x)
 						end)
+						return near[1] and math.getClosestPosition(units[unitID].x, units[unitID].z, near) or nil
+					end,
+					GetNearestUnit = function(unitIDs, x, z)
+						local able = table.filterArray(unitIDs, function(unitID)
+							return canBuildAt(unitID, x)
+						end)
+						local nearest = math.getClosestPosition(
+							x,
+							z,
+							table.map(able, function(unitID)
+								return { x = units[unitID].x, z = units[unitID].z, unitID = unitID }
+							end)
+						)
+						return nearest and nearest.unitID
 					end,
 				},
 				["modules/mcp_bridge/unit_kinds.lua"] = {
@@ -244,6 +263,9 @@ describe("MCP bridge groups", function()
 				end,
 				GetGroundHeight = function()
 					return 0
+				end,
+				GetTeamStartPosition = function()
+					return 100, 0, 1000
 				end,
 				Pos2BuildPos = function(_, x, y, z)
 					return x, y, z
@@ -751,6 +773,42 @@ describe("MCP bridge groups", function()
 			assert.same({ 12 }, tick()[1].unitIDs)
 		end)
 
+		it("keeps away for three minutes from where an enemy killed a builder, until it is set again", function()
+			spots.metal = { { x = 1000, z = 1000 }, { x = 1700, z = 1000 } }
+			claim()
+			assert.equal(2, #tick())
+			units[12].x, units[12].order = 1000, nil
+			groups:onDestroyed(11, RECLAIMED)
+			assert.is_nil(groups:list({}).groups[1].standing_orders.claim_metal.deadly_spots)
+			groups:onDestroyed(11, nil)
+			units[11] = nil
+			addUnit(13, BUILDER, 1000, 1000)
+			set({ group = "crew", add = { 13 } })
+			assert.same({}, tick(170))
+			assert.equal(2, groups:list({}).groups[1].standing_orders.claim_metal.deadly_spots)
+			assert.is_false(groups:isStandingBy(13))
+			assert.equal(2, #tick(10))
+		end)
+
+		it("puts a turret beside each extractor, on the side away from the start", function()
+			addUnit(41, TURRET, 600, 1000)
+			claim({ turret = "corllt" })
+			local orders = tick()
+			assert.equal(3, #orders) -- the first spot has one
+			assert.same({ 12 }, orders[3].unitIDs)
+			assert.equal(-TURRET, orders[3].commandID)
+			assert.same({ "shift" }, orders[3].options)
+			assert.near(orders[2].params[1] + 120, orders[3].params[1], 1e-3)
+			assert.is_nil(claim({ turret = "armsolar" }))
+			assert.is_nil(claim({ turret = "armstump" }))
+		end)
+
+		it("claims only what is inside the area that the group stays within", function()
+			set({ group = "crew", add = { 11, 12 }, stay_within = { x = 1000, z = 1000, radius = 150 } })
+			claim()
+			assert.equal(1, #tick())
+		end)
+
 		it("leaves missing buildings to be rebuilt first", function()
 			units[12] = nil
 			addUnit(41, MEX, 2000, 2000)
@@ -1076,6 +1134,55 @@ describe("MCP bridge groups", function()
 				params.x, params.z, params.radius = 500, 500, 300
 				assert.is_nil(groups:set({ group = "crew", balance_economy = params }))
 			end
+		end)
+	end)
+
+	describe("stay within", function()
+		before_each(function()
+			addUnit(11, BUILDER, 1000, 1000)
+			set({ group = "boss", add = { 11 }, stay_within = { x = 1000, z = 1000, radius = 500 } })
+		end)
+
+		it("turns a unit back that leaves, also one with a direct order, and tells once", function()
+			assert.same({}, tick(3))
+			units[11].x, units[11].order = 1600, { id = MOVE, params = { 3000, 0, 1000 } }
+			groups:onDirectOrder({ 11 }, false)
+			local orders = tick()
+			assert.equal(1, #orders)
+			assert.equal(MOVE, orders[1].commandID)
+			assert.near(1400, orders[1].params[1], 1e-3)
+			assert.same({}, tick(5))
+			units[11].order = { id = MOVE, params = { 3000, 0, 1000 } }
+			groups:onDirectOrder({ 11 }, false)
+			assert.equal(1, #tick())
+			assert.same({ "standing_order_fired:stay_within" }, eventNames())
+			assert.equal(1, groups:list({}).groups[1].standing_orders.stay_within.outside)
+			arrive()
+			assert.same({}, tick(20))
+		end)
+
+		it("has a unit that is stuck go to the middle", function()
+			units[11].x = 1600
+			tick()
+			units[11].order = nil
+			assert.near(1000, tick(10)[1].params[1], 1e-3)
+		end)
+
+		it("leaves alone what a person ordered", function()
+			units[11].x, units[11].order = 1600, { id = MOVE, params = { 3000, 0, 1000 } }
+			groups:onDirectOrder({ 11 }, true)
+			assert.same({}, tick(5))
+		end)
+
+		it("says where a unit may go, and refuses what would send the group elsewhere", function()
+			assert.is_true(groups:mayGo(11, 1500, 1000))
+			assert.is_false(groups:mayGo(11, 1600, 1000))
+			assert.is_true(groups:mayGo(11, 1600, 1000, 100))
+			assert.is_true(groups:mayGo(99, 3000, 1000))
+			assert.is_nil(groups:set({ group = "boss", defend = { x = 1, z = 1, radius = 100 } }))
+			assert.is_nil(groups:set({ group = "boss", stay_within = { x = 1, z = 1 } }))
+			groups:setScripted("boss", true)
+			set({ group = "boss", stay_within = { x = 1, z = 1, radius = 100 } })
 		end)
 	end)
 

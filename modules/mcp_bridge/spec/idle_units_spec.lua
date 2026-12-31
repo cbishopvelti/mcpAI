@@ -18,12 +18,17 @@ describe("MCP bridge units without orders", function()
 		return standingBy[unitID] == true
 	end
 
+	local limit ---@type number how far east units may go
+	local function mayGo(_, x)
+		return x <= limit
+	end
+
 	---@param from integer second
 	---@param to integer
 	local function run(from, to)
 		for second = from, to do
-			idleUnits:employBuilders(isStandingBy, second * 30)
-			idleUnits:employArmed(isStandingBy, second * 30, function(unitID)
+			idleUnits:employBuilders(isStandingBy, mayGo, second * 30)
+			idleUnits:employArmed(isStandingBy, mayGo, second * 30, function(unitID)
 				told[#told + 1] = unitID
 			end)
 		end
@@ -39,6 +44,7 @@ describe("MCP bridge units without orders", function()
 	end
 
 	before_each(function()
+		limit = math.huge
 		units, messages, removed, told, standingBy = {}, {}, {}, {}, {}
 		local kinds = { [BUILDER] = "builder", [FACTORY] = "factory" }
 		env = SpecEnv.new({
@@ -171,6 +177,21 @@ describe("MCP bridge units without orders", function()
 		messages = {}
 		run(5, 7)
 		assert.same({ 2 }, messages[1].params)
+	end)
+
+	it("helps nobody and answers nothing where the unit may not go", function()
+		add(1, BUILDER, 1000, 1000)
+		add(2, TANK, 1000, 1000)
+		add(3, FACTORY, 2000, 1000, { building = 51 })
+		add(9, TANK, 2000, 1000, { team = ENEMY })
+		limit = 1500
+		run(1, 1)
+		idleUnits:onHit(3, 9, 30)
+		run(2, 4)
+		assert.same({}, messages)
+		limit = 2500
+		run(5, 5)
+		assert.equal(2, #messages)
 	end)
 
 	it("leaves alone builders that wait for a standing order, or that are far from any work", function()

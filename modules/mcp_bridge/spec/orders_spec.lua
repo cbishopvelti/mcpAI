@@ -44,6 +44,7 @@ describe("MCP bridge orders", function()
 	local directlyOrdered ---@type integer[]
 	local interrupted ---@type string[] groups
 	local missileState ---@type table
+	local boundTo ---@type table<integer, number> how far east units may go
 	local isCutOff ---@type table<integer, boolean> builders without a way to where they are to build
 	local teamRules ---@type table<string, string>
 	local env ---@type table
@@ -52,13 +53,16 @@ describe("MCP bridge orders", function()
 	before_each(function()
 		given, blocked, frame, queue, isBuilding = {}, false, 100, {}, false
 		directlyOrdered, interrupted, freeFrom = {}, {}, 0
-		isCutOff, teamRules = {}, {}
+		isCutOff, teamRules, boundTo = {}, {}, {}
 		groups = {
 			getOrderable = function(_, name)
 				if name == "army" then
 					return { 13 }, 2
 				end
 				return nil, "There is no such group"
+			end,
+			mayGo = function(_, unitID, x, _, margin)
+				return x <= (boundTo[unitID] or math.huge) + (margin or 0)
 			end,
 			onDirectOrder = function(_, unitIDs)
 				table.append(directlyOrdered, unitIDs)
@@ -160,6 +164,9 @@ describe("MCP bridge orders", function()
 				GetUnitCommands = function()
 					return queue
 				end,
+				GetUnitsInCylinder = function()
+					return {}
+				end,
 				GetFactoryCommands = function()
 					return queue
 				end,
@@ -232,6 +239,9 @@ describe("MCP bridge orders", function()
 			env.Spring.GetUnitCommands = function(unitID)
 				return unitID == 15 and queue or {}
 			end
+			env.Spring.GetUnitsInCylinder = function(x, _, radius)
+				return units[30] and math.abs(x - 160) <= radius and { 30 } or {}
+			end
 		end)
 
 		local function move(unitIDs)
@@ -285,6 +295,48 @@ describe("MCP bridge orders", function()
 			assert.is_nil(results[1].abandoned)
 		end)
 
+		local function build(unitIDs, x, params)
+			local order = { unit_ids = unitIDs, command = "build", name = "armsolar", x = x, z = 160 }
+			return give(table.merge(order, params or {}))
+		end
+
+		it("goes on with it instead of beginning a second one near there", function()
+			sites = {}
+			local result = build({ 11 }, 300, { facing = 2, count = 2 })
+			assert.same({ 30 }, result.resumed)
+			assert.same({ 160, 160 }, result.places[1])
+			assert.same({ 160, 50, 160, 0 }, given[1][3])
+			assert.equal(2, given[2][3][4])
+			assert.is_nil(build({ 11 }, 640).resumed)
+		end)
+
+		it("goes on with it right after its builder was told to stop, and not while that one finishes it", function()
+			local away = { unit_ids = { 11 }, command = "move", x = 1, z = 1 }
+			assert.is_nil(build({ 15 }, 160).resumed)
+			away.finish_first = true
+			give(away)
+			assert.is_nil(build({ 15 }, 160).resumed)
+			away.finish_first = nil
+			give(away)
+			assert.same({ 30 }, build({ 15 }, 160).resumed)
+		end)
+
+		it("goes on with it when its own builder is told again, without a warning", function()
+			local result = build({ 11 }, 160)
+			assert.same({ 30 }, result.resumed)
+			assert.is_nil(result.abandoned)
+			assert.is_nil(build({ 11 }, 160, { queue = true }).resumed)
+			assert.is_nil(build({ 11 }, 160, { finish_first = true }).resumed)
+		end)
+
+		it("leaves it to another builder that is at it, unless there is no other place", function()
+			assert.is_nil(build({ 15 }, 160).resumed)
+			blocked = true
+			assert.same({ 30 }, build({ 15 }, 160).resumed)
+			isCutOff[15] = true
+			assert.is_false(build({ 15 }, 160).ok)
+		end)
+
 		it("has the units finish it first when told to", function()
 			local order = { unit_ids = { 11 }, command = "build", name = "armsolar", x = 640, z = 640, count = 2 }
 			order.finish_first = true
@@ -294,6 +346,20 @@ describe("MCP bridge orders", function()
 			order.queue = true
 			assert.is_false(give(order).ok)
 		end)
+	end)
+
+	it("tells which units will be turned back before they get there", function()
+		boundTo[13] = 500
+		local units13 = { unit_ids = { 11, 13 }, command = "move", x = 600, z = 1 }
+		assert.same({ 13 }, give(units13).kept_back)
+		units13.x = 500
+		assert.is_nil(give(units13).kept_back)
+		boundTo[11] = 500
+		env.UnitDefs[BUILDER].buildDistance = 150
+		local order = { unit_ids = { 11 }, command = "build", name = "armsolar", x = 640, z = 160 }
+		assert.is_nil(give(order).kept_back)
+		order.x = 800
+		assert.same({ 11 }, give(order).kept_back)
 	end)
 
 	it("gives a priority to the units that build, and refuses one that the game lacks", function()

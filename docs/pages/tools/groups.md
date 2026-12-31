@@ -10,8 +10,8 @@ to its standing order.
 
 {{ table modules/mcp_bridge/README.md # Groups and standing orders # Standing order }}
 
-A group has at most one of each kind, and only one of `defend`, `attack_when_gathered` and `scout`. Builders look for work in
-this order: `balance_economy`, `rebuild`, `claim_metal`, `reclaim`.
+A group has at most one of each kind, and only one of `defend`, `attack_when_gathered` and `scout`. None of these goes with
+`stay_within`. Builders look for work in this order: `balance_economy`, `rebuild`, `claim_metal`, `reclaim`.
 
 ## `set_group`
 
@@ -67,9 +67,15 @@ this order: `balance_economy`, `rebuild`, `claim_metal`, `reclaim`.
     {
       "group": "builders",
       "add": [12585],
-      "claim_metal": { "name": "armmex", "x": 710, "z": 7109, "radius": 2500 },
+      "claim_metal": { "name": "armmex", "x": 710, "z": 7109, "radius": 2500, "turret": "armllt" },
       "balance_economy": { "x": 410, "z": 7109, "radius": 800, "power": "armwin" }
     }
+    ```
+
+??? example "A commander that stays at home"
+
+    ```json
+    { "group": "boss", "add": [31562], "stay_within": { "x": 710, "z": 7109, "radius": 1500 } }
     ```
 
 ## `list_groups`
@@ -88,6 +94,7 @@ Each group has:
 - To leave a unit where it is, the AI removes it from the group.
 - An order to a whole `group` leaves out the members that are retreating.
 - `avoid_guns` lets a `fight` or `attack` go ahead when it leads to a place within the gun's reach.
+- `stay_within` turns a unit back at the edge even when the AI ordered it out, but not when you did.
 - Builders stay away from a site while armed enemies reach it.
 - A building that you or the AI remove on purpose is not rebuilt.
 

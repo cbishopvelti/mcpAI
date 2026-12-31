@@ -47,7 +47,9 @@ local function getWrecks(troops, order)
 		local metal = Spring.GetFeatureResources(featureID) or 0
 		if metal > 0 and not isTaken[featureID] and troops.frame >= (order.avoidUntil[featureID] or 0) then
 			local x, _, z = Spring.GetFeaturePosition(featureID)
-			wrecks[#wrecks + 1] = { featureID = featureID, x = x, z = z }
+			if Troops.IsInBounds(troops.orders, x, z) then
+				wrecks[#wrecks + 1] = { featureID = featureID, x = x, z = z }
+			end
 		end
 	end
 	return wrecks

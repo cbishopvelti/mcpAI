@@ -1,4 +1,5 @@
 -- Finds where a building may go: the nearest legal place that no builder of the team has queued a building on.
+-- For an extractor, the nearest is the one with the shortest way from the asked place, as its builder walks.
 -- Runs as the team, so it does not avoid what the team cannot see.
 
 local buildSites = require("modules/mcp_bridge/build_sites")
@@ -230,11 +231,12 @@ local function findSpotPosition(search, spots, isMetal)
 	local near = {}
 	local nearest ---@type { spot: McpSpot, index: integer, distance: number }?
 	for index, spot in ipairs(spots) do
-		local entry = { spot = spot, index = index, distance = math.distance2dSquared(spot.x, spot.z, area.x, area.z) }
+		local entry =
+			{ spot = spot, index = index, distance = math.sqrt(math.distance2dSquared(spot.x, spot.z, area.x, area.z)) }
 		if not nearest or entry.distance < nearest.distance then
 			nearest = entry
 		end
-		if entry.distance <= area.radius * area.radius then
+		if entry.distance <= area.radius then
 			near[#near + 1] = entry
 		end
 	end
@@ -243,17 +245,25 @@ local function findSpotPosition(search, spots, isMetal)
 	elseif not near[1] then
 		return nil, ("there is no %s that near; the nearest is at %d, %d"):format(kind, nearest.spot.x, nearest.spot.z)
 	end
-	table.sort(near, function(a, b)
-		return a.distance < b.distance or (a.distance == b.distance and a.index < b.index)
-	end)
 	local problems = {}
-	for i, entry in ipairs(near) do
+	local direct ---@type { x: number, z: number }? the first that builders get to, though not from the asked place
+	local shortest = reach.PickShortest(near, function(entry)
 		local position, problem = findPositionOnSpot(search, entry.spot, entry.index, isMetal)
-		if position then
-			return position
-		elseif i <= MAX_REASONS then
-			problems[i] = ("%s %d, %d: %s"):format(kind, entry.spot.x, entry.spot.z, problem)
+		if not position then
+			if #problems < MAX_REASONS then
+				problems[#problems + 1] = ("%s %d, %d: %s"):format(kind, entry.spot.x, entry.spot.z, problem)
+			end
+			return nil
 		end
+		entry.position = position
+		direct = direct or position
+		if not search.builderIDs then
+			return entry.distance
+		end
+		return reach.GetLengthFrom(search.builderIDs[1], area.x, area.z, entry.spot.x, entry.spot.z)
+	end)
+	if direct then
+		return shortest and shortest.position or direct
 	end
 	local rest = #near - #problems
 	return nil, table.concat(problems, "; ") .. (rest > 0 and ("; and %d more"):format(rest) or "")

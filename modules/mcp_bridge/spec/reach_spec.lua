@@ -95,6 +95,29 @@ describe("MCP reach", function()
 		assert.is_true(reach.CanBuildAt(2, 2000, 100))
 	end)
 
+	it("picks the place with the shortest way, and measures no more ways than it must", function()
+		local detour = 0
+		env.Spring.RequestPath = function(_, fromX, _, _, x, y, z)
+			searches = searches + 1
+			return {
+				GetPathWayPoints = function()
+					return x == 400 and fromX < 400 and { { 100, y, 100 + detour }, { x, y, z } } or { { x, y, z } }
+				end,
+			}
+		end
+		local places = { { x = 5000, z = 100 }, { x = 700, z = 100 }, { x = 400, z = 100 } }
+		assert.equal(400, reach.GetNearestPlace(1, places).x)
+		assert.equal(1, searches)
+		units[1].x, detour = 250, 1000
+		assert.equal(700, reach.GetNearestPlace(1, places).x)
+		assert.equal(3, searches)
+
+		units[1].x, units[2] = 100, { def = BOT, x = 900 }
+		assert.equal(2, reach.GetNearestUnit({ 1, 2 }, 400, 100))
+		assert.near(1000 + math.sqrt(300 ^ 2 + 1000 ^ 2), reach.GetLengthFrom(1, 100, 100, 400, 100), 1)
+		assert.equal(100, reach.GetLengthFrom(1, 300, 100, 400, 100))
+	end)
+
 	it("lists the spots that builders miss, also those from a factory the team could build", function()
 		local spots = { { 300, 100 }, { 600, 100 }, { 2000, 100 } }
 		assert.same({

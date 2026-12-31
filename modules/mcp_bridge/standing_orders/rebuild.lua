@@ -90,9 +90,12 @@ function Rebuild.tick(troops, order)
 			site.retryFrame = troops.frame + RETRY_FRAMES
 			site.waitingFor = "another try, because the builder gave up"
 		elseif not site.builderID and troops.frame >= site.retryFrame then
-			local builderIDs = Construction.GetFreeBuilders(troops, site.defID)
-			local builderID = Troops.GetNearest((Reach.Split(builderIDs, site.x, site.z)), site.x, site.z)
-			if not builderID then
+			local isInBounds = Troops.IsInBounds(troops.orders, site.x, site.z)
+			local builderIDs = isInBounds and Construction.GetFreeBuilders(troops, site.defID) or {}
+			local builderID = Reach.GetNearestUnit(builderIDs, site.x, site.z)
+			if not isInBounds then
+				site.waitingFor = "the end of stay_within, because it stood outside"
+			elseif not builderID then
 				site.waitingFor = builderIDs[1] and "a builder that can get there" or "a free builder that can build it"
 			elseif Construction.IsDangerous(troops.teamID, site.x, site.z) then
 				site.waitingFor = "the enemies there to leave"

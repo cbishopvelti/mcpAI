@@ -109,7 +109,7 @@ The [scripts that come with the add-on](../play/scripts.md#the-scripts-that-come
 A script has no files, no network, no `require`, `loadstring`, `pcall` or metatables, and no text patterns or `rep`. It commands
 only the units of its group.
 
-A group with a script keeps `retreat` and `avoid_guns`. It can have no other standing order.
+A group with a script keeps `retreat`, `avoid_guns` and `stay_within`. It can have no other standing order.
 
 A direct order, from the AI or from you, borrows a unit from its script. When the unit is done, it gets the script's last order
 again. While all units of the group are away, the script pauses.

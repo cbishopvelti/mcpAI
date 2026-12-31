@@ -102,6 +102,8 @@ local function choosePlace(troops, order, unitDefID)
 		Queries.find_build_position(troops.teamID, { name = name, x = order.x, z = order.z, radius = order.radius })
 	if not position then
 		troops.finish("balance_economy", err --[[@as string]])
+	elseif not Troops.IsInBounds(troops.orders, position.x, position.z) then
+		troops.finish("balance_economy", "The nearest place left is outside the area of stay_within")
 	elseif Construction.IsDangerous(troops.teamID, position.x, position.z) then
 		order.waitingFor = "the enemies there to leave"
 	else

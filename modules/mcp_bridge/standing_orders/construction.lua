@@ -127,15 +127,32 @@ function Construction.GetFreeBuilders(troops, unitDefID)
 	end)
 end
 
+---Gives the order alone, without looking after it.
+---@param troops McpTroops
+---@param site McpConstructionSite
+---@param builderID UnitID
+---@param isQueued boolean?
+local function send(troops, site, builderID, isQueued)
+	local x, y, z = Spring.Pos2BuildPos(site.defID, site.x, Spring.GetGroundHeight(site.x, site.z), site.z, site.facing)
+	BuildSites.Remember({ builderID }, { defID = site.defID, x = x, z = z, facing = site.facing })
+	troops.command({ builderID }, -site.defID, { x, y, z, site.facing }, isQueued)
+end
+
 ---@param troops McpTroops
 ---@param site McpConstructionSite
 ---@param builderID UnitID
 function Construction.Order(troops, site, builderID)
-	local x, y, z = Spring.Pos2BuildPos(site.defID, site.x, Spring.GetGroundHeight(site.x, site.z), site.z, site.facing)
 	site.builderID, site.orderedFrame = builderID, troops.frame
 	troops.isTaken[builderID] = true
-	BuildSites.Remember({ builderID }, { defID = site.defID, x = x, z = z, facing = site.facing })
-	troops.command({ builderID }, -site.defID, { x, y, z, site.facing })
+	send(troops, site, builderID)
+end
+
+---Puts another building behind what the builder has been ordered to build. Nobody looks after it.
+---@param troops McpTroops
+---@param site McpConstructionSite
+---@param builderID UnitID
+function Construction.Queue(troops, site, builderID)
+	send(troops, site, builderID, true)
 end
 
 return Construction

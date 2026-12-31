@@ -180,7 +180,7 @@ local SCRIPT_MILLISECONDS = 2 -- for the scripts of all teams, in one frame
 local MAY_WRITE_SETTING = "MCPNewScripts" -- 0 keeps clients from writing scripts
 
 local KEEP_FRAMES = 10 * GAME_SPEED -- between two copies for a saved game
-local KEPT_VERSION = 2 -- to be raised when the tables of groups, standing orders or memories change
+local KEPT_VERSION = 3 -- to be raised when the tables of groups, standing orders or memories change
 -- These change what a saved game keeps, and are worth a copy at once.
 local KEPT_METHODS = { set_group = true, run_script = true, stop_script = true, set_updates = true }
 
@@ -734,8 +734,11 @@ local function employIdle(view, frame)
 	local function isStandingBy(unitID)
 		return view.groups:isStandingBy(unitID) or view.combatMicro:isAway(unitID)
 	end
-	view.idleUnits:employBuilders(isStandingBy, frame)
-	view.idleUnits:employArmed(isStandingBy, frame, function(unitID)
+	local function mayGo(unitID, x, z)
+		return view.groups:mayGo(unitID, x, z)
+	end
+	view.idleUnits:employBuilders(isStandingBy, mayGo, frame)
+	view.idleUnits:employArmed(isStandingBy, mayGo, frame, function(unitID)
 		recordUnit(view, "army_idle", unitID)
 	end)
 end

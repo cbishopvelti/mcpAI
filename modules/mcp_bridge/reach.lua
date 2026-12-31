@@ -6,27 +6,45 @@ local unitBlocking = require("common/unitBlocking")
 
 local MARGIN = 64 -- elmos: a builder reaches a building's edge, and an extractor may stand beside the middle of its spot
 local KEEP_FRAMES = 30 * Game.gameSpeed
+local SAME_PLACE = 128 -- elmos that a unit may move before its ways are measured anew
 local MAX_TRIED = 5 -- builders of one type
 
 local Reach = {}
+
+---@param x number
+---@param z number
+---@param otherX number
+---@param otherZ number
+---@return number
+local function getDistance(x, z, otherX, otherZ)
+	return math.sqrt(math.distance2dSquared(x, z, otherX, otherZ))
+end
 
 ---@param unitDef UnitDef
 ---@param from number[]
 ---@param x number
 ---@param z number
----@return boolean
-local function hasPath(unitDef, from, x, z)
+---@return number? length of the way there, nil when the unit cannot build there
+local function getPathLength(unitDef, from, x, z)
 	local y = Spring.GetGroundHeight(x, z)
 	local path =
 		Spring.RequestPath(unitDef.moveDef.name, from[1], from[2], from[3], x, y, z, math.max(unitDef.buildDistance, 1))
 	local points = path and path:GetPathWayPoints()
 	local last = points and points[#points]
 	if not last then
-		return false
+		return nil
 	end
 	-- a path to where the unit cannot go ends as near to it as the unit gets
-	local reach = unitDef.buildDistance + MARGIN
-	return math.distance2dSquared(last[1], last[3], x, z) <= reach * reach
+	local rest = getDistance(last[1], last[3], x, z)
+	if rest > unitDef.buildDistance + MARGIN then
+		return nil
+	end
+	local length, lastX, lastZ = rest, from[1], from[3]
+	for _, point in ipairs(points) do
+		length = length + getDistance(lastX, lastZ, point[1], point[3])
+		lastX, lastZ = point[1], point[3]
+	end
+	return length
 end
 
 ---@param unitDef UnitDef
@@ -35,8 +53,32 @@ local function needsPath(unitDef)
 	return not unitDef.canFly and (unitDef.speed or 0) > 0 and unitDef.moveDef ~= nil and not GG.Disable_RequestPath
 end
 
----@type table<UnitID, { expires: integer, results: table<string, boolean> }>
+---@type table<UnitID, { expires: integer, x: number, z: number, lengths: table<string, number|false> }>
 local known = {}
+
+---How far the unit walks until it can build there.
+---@param unitID UnitID
+---@param x number
+---@param z number
+---@return number? length nil when it cannot get there. The straight distance when that cannot be told
+local function getLength(unitID, x, z)
+	local unitDef = UnitDefs[Spring.GetUnitDefID(unitID)]
+	local unitX, unitY, unitZ = Spring.GetUnitPosition(unitID)
+	if not needsPath(unitDef) then
+		return getDistance(unitX, unitZ, x, z)
+	end
+	local frame = Spring.GetGameFrame()
+	local entry = known[unitID]
+	if not entry or frame >= entry.expires or getDistance(unitX, unitZ, entry.x, entry.z) > SAME_PLACE then
+		entry = { expires = frame + KEEP_FRAMES, x = unitX, z = unitZ, lengths = {} }
+		known[unitID] = entry
+	end
+	local key = x .. ":" .. z
+	if entry.lengths[key] == nil then
+		entry.lengths[key] = getPathLength(unitDef, { unitX, unitY, unitZ }, x, z) or false
+	end
+	return entry.lengths[key] or nil
+end
 
 ---Whether the unit can get near enough to build there. When that cannot be told, it can.
 ---@param unitID UnitID
@@ -44,21 +86,77 @@ local known = {}
 ---@param z number
 ---@return boolean
 function Reach.CanBuildAt(unitID, x, z)
+	return getLength(unitID, x, z) ~= nil
+end
+
+---How far a unit like this one would walk from one place until it can build at another.
+---@param unitID UnitID
+---@param fromX number
+---@param fromZ number
+---@param x number
+---@param z number
+---@return number? length nil when there is no way
+function Reach.GetLengthFrom(unitID, fromX, fromZ, x, z)
 	local unitDef = UnitDefs[Spring.GetUnitDefID(unitID)]
-	if not needsPath(unitDef) then
-		return true
+	local distance = getDistance(fromX, fromZ, x, z)
+	if not needsPath(unitDef) or distance <= unitDef.buildDistance then
+		return distance
 	end
-	local frame = Spring.GetGameFrame()
-	local entry = known[unitID]
-	if not entry or frame >= entry.expires then
-		entry = { expires = frame + KEEP_FRAMES, results = {} }
-		known[unitID] = entry
+	return getPathLength(unitDef, { fromX, Spring.GetGroundHeight(fromX, fromZ), fromZ }, x, z)
+end
+
+---Picks what has the shortest way. No way is shorter than the straight line, so it measures only as many as it must.
+---@generic T: { distance: number }
+---@param candidates T[] each with its distance in a straight line. Gets sorted by it
+---@param measure fun(candidate: T): number? length nil for one that will not do
+---@return T?
+function Reach.PickShortest(candidates, measure)
+	table.sort(candidates, function(a, b)
+		return a.distance < b.distance
+	end)
+	local shortest, shortestLength
+	for _, candidate in ipairs(candidates) do
+		if shortest and candidate.distance >= shortestLength then
+			break
+		end
+		local length = measure(candidate)
+		if length and (not shortest or length < shortestLength) then
+			shortest, shortestLength = candidate, length
+		end
 	end
-	local key = x .. ":" .. z
-	if entry.results[key] == nil then
-		entry.results[key] = hasPath(unitDef, { Spring.GetUnitPosition(unitID) }, x, z)
+	return shortest
+end
+
+---@generic T: { x: number, z: number }
+---@param unitID UnitID
+---@param places T[]
+---@return T? place the one with the shortest way for the unit, nil when it gets to none
+function Reach.GetNearestPlace(unitID, places)
+	local unitX, _, unitZ = Spring.GetUnitPosition(unitID)
+	local candidates = {}
+	for i, place in ipairs(places) do
+		candidates[i] = { place = place, distance = getDistance(unitX, unitZ, place.x, place.z) }
 	end
-	return entry.results[key]
+	local nearest = Reach.PickShortest(candidates, function(candidate)
+		return getLength(unitID, candidate.place.x, candidate.place.z)
+	end)
+	return nearest and nearest.place
+end
+
+---@param unitIDs UnitID[]
+---@param x number
+---@param z number
+---@return UnitID? unitID the one with the shortest way, nil when none gets there
+function Reach.GetNearestUnit(unitIDs, x, z)
+	local candidates = {}
+	for i, unitID in ipairs(unitIDs) do
+		local unitX, _, unitZ = Spring.GetUnitPosition(unitID)
+		candidates[i] = { unitID = unitID, distance = getDistance(unitX, unitZ, x, z) }
+	end
+	local nearest = Reach.PickShortest(candidates, function(candidate)
+		return getLength(candidate.unitID, x, z)
+	end)
+	return nearest and nearest.unitID
 end
 
 ---@param unitIDs UnitID[]
@@ -163,7 +261,7 @@ local function sortSpots(unitDef, starts, spots)
 	for _, spot in ipairs(spots) do
 		local isReached = false
 		for i = 1, math.min(#starts, MAX_TRIED) do
-			if hasPath(unitDef, starts[i], spot[1], spot[2]) then
+			if getPathLength(unitDef, starts[i], spot[1], spot[2]) then
 				isReached = true
 				break
 			end
