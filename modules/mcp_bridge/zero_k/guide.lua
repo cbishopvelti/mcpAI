@@ -32,7 +32,7 @@ local TEXT = [[
 Zero-K is not Beyond All Reason: there are no tech levels, no metal converters and no factions. Everyone can build everything.
 
 ECONOMY
-- Every unit and building costs as much energy as metal, so energy income must at least match metal income. Without energy, building stops.
+- Every unit and building costs as much energy as metal, so energy income must at least match metal income. Without energy, building stops. Give what matters most high `priority`.
 - Your commander places your first factory (names start with `factory`) for free and at once: build it first. Queue two constructors, a scout and raiders, on repeat.
 - Metal comes from spots: put an extractor (staticmex) on every one you can hold. Take the near ones in the first minutes, and go on expanding for the whole match.
 - Energy: energywind is cheapest on high ground, energysolar is sturdy; later energyfusion. An energygeo needs a geothermal spot. energysingu explodes hard, so keep it apart.

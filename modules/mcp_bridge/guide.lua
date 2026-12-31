@@ -81,7 +81,7 @@ Rough targets; if you are behind, fix that first:
 - 10 min: 20 metal/s and 500 energy/s, then a tech 2 factory (strong players: 5-8 min)
 - 20 min: 50 metal/s, 2000 energy/s, advanced extractors on your spots, first fusion reactor
 - 30 min: 80+ metal/s, 4000+ energy/s
-Stored metal does nothing. If it piles up, add build power: construction turrets{turret} by the factory before a second factory. If it runs out, add income, not factories.
+Stored metal does nothing. If it piles up, add build power: construction turrets{turret} by the factory before a second factory. If it runs out, add income, not factories, or set low `priority`.
 {energy}
 Advanced extractors{extractor} yield about 4 times a basic one: upgrade safe spots before taking exposed ones. When no safe spot is left, build fusion reactors{reactor} and advanced converters{converter}. Reactors explode: keep them apart, and away from factories.
 Leave open ground in front of the side a factory faces, or its units get stuck. Reclaim wrecks after every fight.

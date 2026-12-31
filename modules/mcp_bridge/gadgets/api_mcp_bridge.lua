@@ -18,6 +18,7 @@ local Missiles = require("modules/mcp_bridge/missiles")
 local OrderMessage = require("modules/mcp_bridge/order_message")
 local Teams = require("modules/mcp_bridge/teams")
 local Turrets = require("modules/mcp_bridge/turrets")
+local Unfinished = require("modules/mcp_bridge/unfinished")
 local isStateCommand = require("common/stateCommandIDs")
 
 if gadgetHandler:IsSyncedCode() then
@@ -30,6 +31,25 @@ if gadgetHandler:IsSyncedCode() then
 			return queue[1] ~= nil and queue[1].id == CMD.WAIT
 		end
 		return Spring.GetUnitCurrentCommand(unitID) == CMD.WAIT
+	end
+
+	---Has the units finish the buildings they are at, and then carry out the order. The rest of their queue goes.
+	---@param unitIDs UnitID[]
+	---@param order McpOrder
+	---@return UnitID[] others that are at no building
+	local function finishFirst(unitIDs, order)
+		local others = {}
+		for _, unitID in ipairs(unitIDs) do
+			local siteID = Unfinished.GetSite(unitID)
+			-- queueing the same repair again would cancel it
+			if siteID and not (order.commandID == CMD.REPAIR and order.params[1] == siteID) then
+				Spring.GiveOrderToUnit(unitID, CMD.REPAIR, { siteID }, {})
+				Spring.GiveOrderToUnit(unitID, order.commandID, order.params, { "shift" })
+			else
+				others[#others + 1] = unitID
+			end
+		end
+		return others
 	end
 
 	local receiveKept = KeptState.NewReceiver()
@@ -61,7 +81,10 @@ if gadgetHandler:IsSyncedCode() then
 					unitIDs[#unitIDs + 1] = unitID
 				end
 			end
-			if table.contains(order.options, "shift") then
+			if table.contains(order.options, "finish") then
+				order.options = {}
+				unitIDs = finishFirst(unitIDs, order)
+			elseif table.contains(order.options, "shift") then
 				for _, unitID in ipairs(unitIDs) do
 					Turrets.MakeRoom(unitID)
 					IdleUnits.MakeRoom(unitID)
@@ -116,6 +139,7 @@ if gadgetHandler:IsSyncedCode() then
 end
 
 local CommanderWatch = require("modules/mcp_bridge/commander_watch")
+local Demand = require("modules/mcp_bridge/demand")
 local EnemyGroups = require("modules/mcp_bridge/enemy_groups")
 local EnemyMemory = require("modules/mcp_bridge/enemy_memory")
 local FactoryExits = require("modules/mcp_bridge/factory_exits")
@@ -435,7 +459,9 @@ for _, source in ipairs({ Queries, Orders }) do
 end
 
 function methods.get_summary(teamID)
-	return getSummary(teamID, views[teamID].groups, views[teamID].enemyGroups)
+	local summary = getSummary(teamID, views[teamID].groups, views[teamID].enemyGroups)
+	summary.demand = Demand.Describe(teamID) -- not in updates, which would grow by it each time
+	return summary
 end
 
 function methods.compare_strength(teamID, params)
@@ -665,7 +691,9 @@ local function recordNews(view, frame)
 	for _, resource in ipairs(RESOURCES) do
 		local current, storage = GameFacts.GetResource(view.seat.teamID, resource)
 		if current and storage then
-			view.updates:checkResource(resource, current, storage, frame)
+			view.updates:checkResource(resource, current, storage, frame, function()
+				return Demand.GetNames(view.seat.teamID, resource)
+			end)
 		end
 	end
 	view.groups:tick()

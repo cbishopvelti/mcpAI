@@ -49,6 +49,18 @@ function GameFacts.GetMetalMake(unitDef, worth)
 	return tonumber(unitDef.customParams.income_metal) or 0
 end
 
+GameFacts.PRIORITIES = { low = 0, normal = 1, high = 2 }
+
+function GameFacts.HasPriority(unitID, unitDef)
+	-- a building has one of its own while it is under construction, which goes before that of its builders
+	return unitDef.buildSpeed > 0 or Spring.GetUnitIsBeingBuilt(unitID) or false
+end
+
+function GameFacts.GetPriority(unitID)
+	local priority = Spring.GetUnitRulesParam(unitID, "buildpriority")
+	return priority == 0 and "low" or priority == 2 and "high" or "normal"
+end
+
 function GameFacts.HitsAircraft(targets)
 	for _, category in ipairs(AIRCRAFT_CATEGORIES) do
 		if targets[category] then

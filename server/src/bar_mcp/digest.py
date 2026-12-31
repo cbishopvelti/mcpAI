@@ -169,7 +169,7 @@ def is_as_asked(order: dict[str, Any], places: list[list[float]]) -> bool:
     )
 
 
-def has_failed_orders(digest: Any) -> bool:
-    """Whether the LLM should look at the result of its orders before it waits."""
+def needs_attention(digest: Any) -> bool:
+    """Whether the LLM should look at the result of its orders before it waits: one failed or left a building unfinished."""
     others = digest.get("others", []) if isinstance(digest, dict) else []
-    return any(other.get("ok") is False for other in others)
+    return any(other.get("ok") is False or "abandoned" in other for other in others)

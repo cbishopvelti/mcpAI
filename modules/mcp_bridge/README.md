@@ -62,6 +62,8 @@ MCP client  <-- stdio -->  server  ---- TCP, 127.0.0.1 -->  widget (LuaUI)  <-->
 | `snapshot.lua` | Turns tables into text and back, for that |
 | `opening.lua` | What a client needs for its first orders |
 | `planned_opening.lua` | The opening that a client plans before the match |
+| `unfinished.lua` | Finds the half-built buildings that an order leaves behind |
+| `demand.lua` | What wants the team's metal and energy |
 | `first_production.lua` | What new factories are to make first |
 | `areas.lua` | Gathers units and features into areas |
 | `enemy_groups.lua` | Follows the enemies in sight or on radar, for `enemy_groups` of `get_summary` |
@@ -226,7 +228,7 @@ the same area merge until they are sent, and `count` says how many there were.
 | `commander_threatened` | `unit_id`, `name`, `x`, `z`, `health` (0 to 1) of the commander, and, unless it only loses health to something unseen, `enemies` (`{name: count}`), `enemy_metal`, `distance` to the nearest, `enemy_x`, `enemy_z` (their centre): see [below](#commanders-under-threat). Goes around `min_gap_seconds` |
 | `enemy_spotted` | `unit_id`, `name`, `x`, `z`, `count`: not one that was in sight less than 3 minutes before, and a building only once |
 | `enemy_destroyed` | `unit_id`, `name`, `x`, `z`, `count`: only when the team could see it |
-| `resource_low` | `resource`: `metal` or `energy` has run out |
+| `resource_low` | `resource`: `metal` or `energy` has run out. `wanted_by`: `{name: amount per second}` of the up to 4 types that want most of it, by what is built or what runs |
 | `resource_full` | `resource`: storage is full and income is wasted |
 | `standing_order_fired` | `group`, `order` (its kind), `count`, `names`, `x`, `z`: units that a standing order set in motion, such as those that retreat or buildings to be replaced |
 | `standing_order_ended` | `group`, `order`, `reason` |
@@ -266,7 +268,7 @@ in their reach. For the player's own team the game's widget does that, unless th
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `get_summary` | | `frame`, `time`, `paused`, `speed`, `started`, `over`, `team_id`, `faction`, `metal` and `energy` (each `current`, `storage`, `income`, `expense`, `pull`), `own_units` (`{name: count}`), `under_construction` (count), `idle_builders` and `idle_factories` (unit ID lists), `visible_enemies` (`{name: count}`, with radar contacts under `unknown`), `remembered_enemies` (`{name: count}`, buildings seen earlier and not visible now), `enemy_groups`, as [below](#enemy-groups), `wind`, `missiles` (`{name: count}` of those ready in the team's launchers and anti-nukes, absent without any) |
+| `get_summary` | | `frame`, `time`, `paused`, `speed`, `started`, `over`, `team_id`, `faction`, `metal` and `energy` (each `current`, `storage`, `income`, `expense`, `pull`), `own_units` (`{name: count}`), `under_construction` (count), `idle_builders` and `idle_factories` (unit ID lists), `visible_enemies` (`{name: count}`, with radar contacts under `unknown`), `remembered_enemies` (`{name: count}`, buildings seen earlier and not visible now), `enemy_groups`, as [below](#enemy-groups), `wind`, `missiles` (`{name: count}` of those ready in the team's launchers and anti-nukes, absent without any), `demand`, as [below](#what-uses-metal-and-energy), which updates leave out |
 | `get_guide` | | `win_condition` of this match, `guide` (text), `siege_ranges` (the team's own) and `enemy_defence_ranges` (each `{name: range}`, absent while the faction is unknown) |
 | `get_map` | | `name`, `width`, `height`, `min_ground`, `max_ground`, `water` (boolean), `wind_min`, `wind_max`, `tidal`, `start_position` (`x`, `z`), `metal_map` (true where metal is everywhere, and `metal_spots` is empty), `metal_spots` and `geo_spots` (each `[x, z]` pairs under `free`, `own`, `ally` or `enemy`, by who holds the spot; an empty one is absent) |
 | `get_overview` | | `cell` (elmos), `terrain` and `enemies`, as [below](#the-overview) |
@@ -274,13 +276,21 @@ in their reach. For the player's own team the game's widget does that, unless th
 | `compare_strength` | `x`, `z`, `radius` (default 1000, max 5000), `group` or `unit_ids` (without both: all armed mobile units of the team, without builders) | `yours` and `enemy` (each `units` as `{name: count}`, `metal`, `range`, the longest), `advantage`, `in_sight` (whether the team sees the place now), as [below](#comparing-strength) |
 | `list_teams` | | `teams`: `team_id`, `ally_team_id`, `relation` (`self`, `ally`, `enemy`), `faction`, `is_ai`, `dead`, `name` |
 | `list_units` | `scope` (`own`, `ally`, `enemy`; default `own`), `kind` (`builder`, `factory`, `combat`, `building`, `economy`), `name`, `x`, `z`, `radius`, `detail` (`areas`, `ids`, `units`; default `areas`), `limit` (of areas or units; default 100, max 500) | `areas` or `units`, as [below](#lists-of-units); `total` (units), `truncated` |
-| `get_unit` | `unit_id` | A row of `units` plus `title`, `max_health`, `orders` (`command`, target or position), `build_options` (names), `fire_state`, `move_state`, `repeat`, `missiles`, as far as the team may see |
+| `get_unit` | `unit_id` | A row of `units` plus `title`, `max_health`, `orders` (`command`, target or position), `build_options` (names), `fire_state`, `move_state`, `repeat`, `priority` (absent when normal), `missiles`, as far as the team may see |
 | `get_unit_type` | `name` | `name`, `title`, `description`, `metal_cost`, `energy_cost`, `build_time`, `health`, `speed`, `sight`, `radar`, `build_power`, `build_range`, `metal_make`, `energy_make`, `max_range`, `dps` (without D-guns and paralyzers), `targets_air` (boolean), `missile` (`metal_cost`, `energy_cost`, `seconds`, `limit`, `launch_with`, `anti_nuke_range`), `kind`, `tech_level`, `footprint` (`x`, `z`), `build_options` |
 | `list_build_options` | `unit_id` | `options`: `name`, `title`, `kind`, `metal_cost`, `energy_cost`, `tech_level` |
 | `find_build_position` | `name`, `x`, `z`, `radius` (default 600, max 2000), `facing` (0 to 3, default 0) | `x`, `z`, `facing` of the nearest legal position that overlaps no building your builders have queued. Extractors go to the nearest free spot |
 | `list_groups` | `group` | `groups`, as [below](#groups-and-standing-orders); only the named one, with unit IDs, when `group` is given |
 | `list_scripts` | `name` | With `name`: the `name`, `description` and `code` of that script. Without: `library`: `name`, `description`, `record` (`matches`, `won`, `lost`, `failed_runs`, `metal_destroyed`, `metal_lost`), missing if never used. `may_write` (boolean). `running`: `group`, `script`, `units` (how many it may command now), `seconds` since its start, `slowest_ms` in one frame, and `problem`, why its last failed order failed |
 | `list_features` | `x`, `z`, `radius`, `detail` (`areas`, `features`; default `areas`), `limit` (of areas or features; default 50, max 500) | `areas`: `x`, `z` and `radius` of a circle around the features, `count`, `metal`, `energy`, `wrecks` (`{name: count}` of the units that can be resurrected). Or `features`: `feature_id`, `name`, `x`, `z`, `metal`, `energy`, `resurrectable` (unit name). `total` (features), `truncated` |
+
+#### What uses metal and energy
+
+`demand` has up to 8 rows, those with the largest share of either resource first. A row is a type under construction (`builds`)
+or a type of unit that uses resources itself (`runs`), such as converters, radars, or a builder that repairs. It has `metal` and `energy` per second,
+each absent at 0, `count` (of the sites or units, absent at 1), and for `builds` the `builders` (up to 12 unit IDs), and their
+`priority` unless it is normal. Construction counts at full speed, also while it stalls or waits for others, so
+the rows can add up to more than `pull`. What runs counts with what it uses now. Factories and builders that wait are left out.
 
 #### The strategy guide
 
@@ -301,7 +311,7 @@ estimates without a source.
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `give_orders` | `orders`, a list of up to 100 | `results`, one per order in the same sequence: `ok`, `units` (count), `error`, `skipped`, the IDs that are dead or not the team's, `retreating`, how many of a `group` were left out, and `places` of a `build` order, the `[x, z]` of each building. `returns_to` names the groups whose script or standing order has the units back [after the order](#groups-and-standing-orders), and `taken_from` those that do not, because `patrol` and `guard` never end |
+| `give_orders` | `orders`, a list of up to 100 | `results`, one per order in the same sequence: `ok`, `units` (count), `error`, `skipped`, the IDs that are dead or not the team's, `retreating`, how many of a `group` were left out, and `places` of a `build` order, the `[x, z]` of each building. `abandoned` has the buildings that the order leaves [unfinished](#unfinished-buildings). `returns_to` names the groups whose script or standing order has the units back [after the order](#groups-and-standing-orders), and `taken_from` those that do not, because `patrol` and `guard` never end |
 | `plan_opening` | `steps`, a list of up to 20: `name`, `count`, `dx`, `dz` (elmos from the builder, default 0), `then_produce` | `steps` (count). Refused after the first minute. See [below](#the-planned-opening) |
 | `set_group` | `group`, `add`, `remove`, `join_from`, `join_kind`, `retreat`, `attack_when_gathered`, `defend`, `scout`, `avoid_guns`, `balance_economy`, `rebuild`, `claim_metal`, `reclaim`, `cancel`, `disband` | The group, as [below](#groups-and-standing-orders), and `skipped` for the IDs in `add` that are dead or not the team's |
 | `run_script` | `group`, `name`, `code` (Lua, up to 16000 characters; without it, the script `name` of the library runs), `description`, `args` (an object) | `group`, `script`, `not_saved` (why, if the library could not keep it), `state` (`running` or `ended`), `problem`. An error, with the line, when the script fails before its first pause. See [below](#scripts) |
@@ -312,7 +322,7 @@ estimates without a source.
 An order is `{"unit_ids": [..], "command": "..", "queue": false}` plus the fields its command needs. `group`, a name,
 can stand in place of `unit_ids`. `queue: true`
 appends to the queue; otherwise the order replaces it. As in the game, queueing an order the unit already has cancels
-that order. Units that are dead or not the team's are skipped, and the order fails only when no other is left.
+that order. `finish_first: true` replaces the queue too, but the units first finish the building that they are at. Units that are dead or not the team's are skipped, and the order fails only when no other is left.
 
 | `command` | Fields |
 | --- | --- |
@@ -333,6 +343,23 @@ that order. Units that are dead or not the team's are skipped, and the order fai
 | `fire_state` | `state`: `hold_fire`, `return_fire`, `fire_at_will` |
 | `move_state` | `state`: `hold_position`, `maneuver`, `roam` |
 | `repeat`, `on_off`, `cloak` | `enabled` (boolean) |
+| `priority` | `state`: `low`, `normal`, and in Zero-K `high`. Units that build nothing are left out. See [below](#priorities) |
+
+### Unfinished buildings
+
+An order that replaces the queue takes the units off the building under construction, which then decays. When no other
+builder of the team is at it, on its way to it or told to `repair` it in the same call, the result has it in `abandoned`: `unit_id`,
+`name` and `build_progress` (0 to 1). `repair` with that ID as `target_id` finishes it. With `finish_first` it does not come to
+that. Units in a factory are not meant: the factory goes on with them.
+
+The server returns a result with `abandoned` at once, even with `then_wait`, because the building is lost soon.
+
+### Priorities
+
+When metal or energy runs short, the game slows all construction down alike. Builders, construction turrets and factories with
+low priority then get only what the others leave. The game keeps the priority of a unit until another is given. In Beyond
+All Reason, normal is the highest, which the game's own button calls high. In Zero-K, a building under construction has a priority too, which goes
+before that of its builders, and what a factory makes gets the factory's.
 
 ### Missiles
 

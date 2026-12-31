@@ -4,8 +4,10 @@
 local BuildPlaces = require("modules/mcp_bridge/build_places")
 local BuildSites = require("modules/mcp_bridge/build_sites")
 local FirstProduction = require("modules/mcp_bridge/first_production")
+local GameFacts = require("modules/mcp_bridge/game_facts")
 local Missiles = require("modules/mcp_bridge/missiles")
 local OrderMessage = require("modules/mcp_bridge/order_message")
+local Unfinished = require("modules/mcp_bridge/unfinished")
 
 local MAX_ORDERS = 100
 local MAX_PRODUCE = 100
@@ -163,6 +165,24 @@ local function readWait(order)
 	return readFlag(order)
 end
 
+---@return number[]? params
+---@return string? err
+local function readPriority(order)
+	local priority = GameFacts.PRIORITIES[order.state]
+	if priority then
+		return { priority }
+	elseif order.state == "high" then
+		return nil, "This game has no priority over normal. Give the others low instead"
+	end
+	return nil, "state must be one of: " .. table.concat(table.sortedKeys(GameFacts.PRIORITIES), ", ")
+end
+
+---@param unitID UnitID
+---@return boolean
+local function hasPriority(unitID)
+	return GameFacts.HasPriority(unitID, UnitDefs[Spring.GetUnitDefID(unitID)])
+end
+
 ---@param states table<string, integer>
 local function stateReader(states)
 	local names = {}
@@ -201,6 +221,7 @@ end
 ---@field id CMD
 ---@field read fun(order: table, unitIDs: UnitID[]): number[]?, string?
 ---@field isState boolean? applies at once and leaves the queue alone
+---@field suits (fun(unitID: UnitID): boolean)? leaves out the units that cannot carry it out
 
 ---@type table<string, McpCommand>
 local COMMANDS = {
@@ -229,6 +250,7 @@ local COMMANDS = {
 	["repeat"] = { id = CMD.REPEAT, read = readFlag, isState = true },
 	on_off = { id = CMD.ONOFF, read = readFlag, isState = true },
 	cloak = { id = GameCMD.WANT_CLOAK, read = readFlag, isState = true },
+	priority = { id = GameCMD.PRIORITY, read = readPriority, isState = true, suits = hasPriority },
 }
 
 ---@param teamID TeamID
@@ -244,6 +266,12 @@ local function send(teamID, unitIDs, commandID, params, options)
 		params = params,
 		options = options,
 	}))
+end
+
+---@param order table one that does not go to the end of the queue
+---@return string[] options
+local function getReplacingOptions(order)
+	return order.finish_first and { "finish" } or {}
 end
 
 ---@param unitIDs UnitID[]
@@ -373,7 +401,7 @@ local function giveBuild(teamID, order, unitIDs)
 		local x, z = position.x, position.z
 		BuildSites.Remember(makers, { defID = unitDefID, x = x, z = z, facing = facing })
 		local params = { x, Spring.GetGroundHeight(x, z), z, facing }
-		send(teamID, makers, -unitDefID, params, isReplacing and {} or { "shift" })
+		send(teamID, makers, -unitDefID, params, isReplacing and getReplacingOptions(order) or { "shift" })
 		places[i] = { x, z }
 		if isFactoryByDefID[unitDefID] then
 			FirstProduction.Plan(teamID, order.name, x, z, productions)
@@ -436,7 +464,7 @@ local function giveProduce(teamID, order, unitIDs)
 end
 
 ---@return integer unitCount
-local function giveStop(teamID, unitIDs)
+local function giveStop(teamID, order, unitIDs)
 	BuildSites.Forget(unitIDs)
 	local factories, others = splitFactories(unitIDs)
 	if factories[1] then
@@ -445,7 +473,7 @@ local function giveStop(teamID, unitIDs)
 		send(teamID, factories, GameCMD.STOP_PRODUCTION, {}, {})
 	end
 	if others[1] then
-		send(teamID, others, CMD.STOP, {}, {})
+		send(teamID, others, CMD.STOP, {}, getReplacingOptions(order))
 	end
 	return #unitIDs
 end
@@ -486,7 +514,7 @@ end
 ---@return { launch: table?, places: integer[][]? }? details
 local function giveToUnits(teamID, order, unitIDs)
 	if order.command == "stop" then
-		return giveStop(teamID, unitIDs)
+		return giveStop(teamID, order, unitIDs)
 	elseif order.command == "build" then
 		return giveBuild(teamID, order, unitIDs)
 	elseif order.command == "produce" then
@@ -501,8 +529,17 @@ local function giveToUnits(teamID, order, unitIDs)
 	if not params then
 		return nil, paramsErr
 	end
-	local options = (order.queue and not command.isState) and { "shift" } or {}
-	if not order.queue and not command.isState then
+	if command.suits then
+		unitIDs = table.filterArray(unitIDs, command.suits)
+		if not unitIDs[1] then
+			return nil, "None of these units takes " .. order.command
+		end
+	end
+	local options = {}
+	if order.queue and not command.isState then
+		options = { "shift" }
+	elseif not command.isState then
+		options = getReplacingOptions(order)
 		BuildSites.Forget(unitIDs)
 	end
 	send(teamID, unitIDs, command.id, params, options)
@@ -515,10 +552,13 @@ local ENDLESS = { patrol = true, guard = true }
 ---@param teamID TeamID
 ---@param order any
 ---@param groups McpGroups
+---@param isKnownSite table<UnitID, true> unfinished buildings that need no warning
 ---@return table result
-local function giveOrder(teamID, order, groups)
+local function giveOrder(teamID, order, groups, isKnownSite)
 	if type(order) ~= "table" then
 		return { ok = false, error = "An order must be an object" }
+	elseif order.queue and order.finish_first then
+		return { ok = false, error = "Give queue or finish_first, not both" }
 	end
 	local unitIDs, skipped, retreating
 	if order.group ~= nil then
@@ -536,8 +576,12 @@ local function giveOrder(teamID, order, groups)
 		end
 	end
 	local unitCount, err, details = giveToUnits(teamID, order, unitIDs)
-	local interrupted
+	local interrupted, abandoned
 	if unitCount and not (COMMANDS[order.command] or {}).isState then
+		if not order.queue and not order.finish_first then
+			-- the units still have their old orders, because the new ones are on their way to the simulation
+			abandoned = Unfinished.FindAbandoned(teamID, unitIDs, isKnownSite)
+		end
 		interrupted = groups:onDirectOrder(unitIDs, false)
 		interrupted = interrupted[1] and interrupted or nil
 	end
@@ -548,11 +592,24 @@ local function giveOrder(teamID, order, groups)
 		error = err,
 		returns_to = not isEndless and interrupted or nil,
 		taken_from = isEndless and interrupted or nil,
+		abandoned = abandoned,
 		launch = details and details.launch,
 		places = details and details.places,
 		skipped = skipped and skipped[1] and skipped or nil,
 		retreating = retreating and retreating > 0 and retreating or nil,
 	}
+end
+
+---@param orders any[]
+---@return table<UnitID, true> isCared the targets that the call itself has units finish, or remove on purpose
+local function getCaredFor(orders)
+	local isCared = {}
+	for _, order in ipairs(orders) do
+		if type(order) == "table" and (order.command == "repair" or order.command == "reclaim") and order.target_id then
+			isCared[order.target_id] = true
+		end
+	end
+	return isCared
 end
 
 local Orders = {}
@@ -570,9 +627,9 @@ function Orders.give_orders(teamID, params, groups)
 	if Spring.GetGameFrame() <= 0 then
 		return nil, "The game has not started"
 	end
-	local results = {}
+	local results, isKnownSite = {}, getCaredFor(orders)
 	for i = 1, #orders do
-		results[i] = giveOrder(teamID, orders[i], groups)
+		results[i] = giveOrder(teamID, orders[i], groups, isKnownSite)
 	end
 	return { results = results }
 end
