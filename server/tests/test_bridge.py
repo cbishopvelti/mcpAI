@@ -735,6 +735,13 @@ def test_any_result_brings_the_attacks_that_the_llm_has_not_read():
     asyncio.run(scenario())
 
 
+def test_heavy_losses_do_not_wait_for_the_next_update():
+    inbox = Inbox()
+    losses = {"event": "heavy_losses", "time": 8, "group": "army", "x": 1, "z": 1, "lost": 0.25}
+    inbox.add_update({"summary": {}, "events": [losses]})
+    assert inbox.take_attacks() == [losses]
+
+
 def test_an_update_of_attacks_alone_is_over_once_they_are_read():
     inbox = Inbox()
     inbox.add_update({"summary": {}, "events": [{"event": "under_attack", "x": 1, "z": 1, "names": ["armmex"]}]})

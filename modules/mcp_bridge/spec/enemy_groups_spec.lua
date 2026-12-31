@@ -155,6 +155,39 @@ describe("MCP bridge enemies on the move", function()
 		assert.equal("E", described[1].heading)
 	end)
 
+	it("remembers an army that went out of sight, with where, when and which way, for five minutes", function()
+		add(7, THUD, 2000, 1000, 50)
+		add(1, TOWER, 2000, 1000)
+		pass(11)
+		assert.same({}, groups:describeRemembered())
+		units = {}
+		pass(1)
+		local remembered =
+			{ x = 2550, z = 1000, units = { corthud = 7 }, metal = 980, heading = "E", speed = 50, last_seen = 11 }
+		assert.same({}, groups:describe())
+		assert.same({ remembered }, groups:describeRemembered())
+		pass(298)
+		assert.equal(1, #groups:describeRemembered())
+		pass(3)
+		assert.same({}, groups:describeRemembered())
+	end)
+
+	it(
+		"does not tell that a dot on radar is an enemy that it remembers, and forgets one that was seen to die",
+		function()
+			add(2, THUD, 2000, 1000)
+			pass(1)
+			units[101].def, units[102] = nil, nil
+			pass(1)
+			assert.same({ corthud = 2 }, groups:describeRemembered()[1].units)
+			groups:forget(102)
+			assert.same({ corthud = 1 }, groups:describeRemembered()[1].units)
+			units[101].def = THUD
+			pass(1)
+			assert.same({}, groups:describeRemembered())
+		end
+	)
+
 	it("gives eight groups at most", function()
 		for i = 1, 12 do
 			add(i, THUD, i * 3000, 1000)

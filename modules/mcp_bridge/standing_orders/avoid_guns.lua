@@ -120,7 +120,8 @@ function AvoidGuns.tick(troops, order)
 		end
 		local unitType = Troops.GetType(member.unitID)
 		local isWithPerson = member.direct and member.direct.isByPerson
-		if unitType.isMobile and not unitType.canFly and not member.retreat and not isWithPerson then
+		local isLeaving = member.retreat or member.withdraw
+		if unitType.isMobile and not unitType.canFly and not isLeaving and not isWithPerson then
 			keepOut(troops, guns, member)
 		end
 	end

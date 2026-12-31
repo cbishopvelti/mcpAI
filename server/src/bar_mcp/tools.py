@@ -26,6 +26,8 @@ EventName = Literal[
     "under_attack",
     "commander_threatened",
     "fell_back",
+    "heavy_losses",
+    "outmatched",
     "enemy_spotted",
     "enemy_destroyed",
     "resource_low",
@@ -44,6 +46,7 @@ EventName = Literal[
 ]
 StandingOrder = Literal[
     "retreat",
+    "withdraw",
     "attack_when_gathered",
     "defend",
     "scout",
@@ -88,7 +91,9 @@ class GetSummary(Params):
     `current` means construction is stalling. `demand` has what wants most of them at full speed, for each type that is
     built (`builds`, with the `builders`) or that `runs`: when short, give the least urgent low `priority`. `enemy_groups` has the 8 strongest armies in sight or on radar: `units`,
     `metal`, what those you know cost, and `heading` and `speed` (elmos per second) of one that moves. `unknown` is a
-    moving dot on radar. `lost_extractors` has the `[x, z]` of extractors that you lost and no builder is on its way to:
+    moving dot on radar. `remembered_armies` has those that you saw in the last 5 minutes and have lost: where they were
+    at `last_seen`, in game seconds like `time`. They are likely still around.
+    `lost_extractors` has the `[x, z]` of extractors that you lost and no builder is on its way to:
     put those that are `free` up again, and drive the enemy from the others first.
     """
 
@@ -132,8 +137,9 @@ class CompareStrength(Params):
 
     `advantage` compares health, firepower and range: above 1.5 you should win, the higher the fewer you lose; from 0.7 to
     1.5 it can go either way; below, stay away or bring more. It is left out when nothing there can hurt you. The enemy
-    side has the buildings you remember, and all whose guns reach the place. When `in_sight` is false, there may be troops
-    that you do not see, so scout first. `range` is the longest on each side.
+    side has the buildings you remember, armies seen there in the last 2 minutes, and all whose guns reach the place. When
+    `in_sight` is false, there may be troops that you do not see, so scout first. A `warning` says when `advantage` is
+    little more than a guess, such as with many dots on radar. `range` is the longest on each side.
     """
 
     x: X
@@ -367,6 +373,16 @@ class Retreat(Params):
     until: Annotated[float | None, Field(gt=0, le=1, description="Health at which it rejoins. Default 0.9")] = None
 
 
+class Withdraw(Params):
+    """The whole group goes back to `x`, `z` when it would lose to the enemies in front of it, and attacks none like that."""
+
+    x: X
+    z: Z
+    below: Annotated[
+        float | None, Field(gt=0, le=10, description="`advantage` as in compare_strength. Default 0.7")
+    ] = None
+
+
 class AttackWhenGathered(Params):
     """The members gather at `x`, `z`. Once `count` are there, they fight their way to the target."""
 
@@ -455,13 +471,16 @@ class SetGroup(ActingParams):
 
     Use this for whatever should happen faster than you can react, or again and again: each saves you many calls.
     Everything you leave out stays as it is. A call can do it all: `{"group": "army", "add": [5, 6], "join_from": [9],
-    "retreat": {"x": 500, "z": 600}, "avoid_guns": {}, "attack_when_gathered": {"count": 10, "x": 900, "z": 800,
+    "retreat": {"x": 500, "z": 600}, "withdraw": {"x": 500, "z": 600}, "avoid_guns": {}, "attack_when_gathered": {"count": 10, "x": 900, "z": 800,
     "target_x": 4000, "target_z": 4000, "repeat": true}}`.
 
     - A unit is in one group at most. `give_orders` takes `group` instead of `unit_ids`.
     - A group has one standing order of each kind. Giving it again replaces it, except that `rebuild` adds buildings.
       Only one of attack_when_gathered, defend and scout.
     - retreat: choose a place with construction turrets or builders, because units repair themselves slowly.
+    - withdraw: give it to every army, because one that meets a stronger enemy is dead before you can answer. It goes
+      before your direct orders, but not the player's. While the group withdraws, orders to the `group` leave its units out. To
+      send them anyway, give `unit_ids`, or cancel it. attack_when_gathered and defend hold back until `advantage` is a quarter above `below`.
     - attack_when_gathered: with `join_from` and `repeat`, a factory sends one wave after another.
     - avoid_guns: a `fight` or `attack` that leads to a place within the gun's reach is an assault, and goes ahead.
     - balance_economy, rebuild, claim_metal, reclaim: idle builders of the group do this, in this order, so give it
@@ -469,7 +488,7 @@ class SetGroup(ActingParams):
       removes on purpose is not rebuilt.
     - balance_economy: choose open ground, away from where factories let units out.
 
-    Direct orders, yours or the player's, go before standing orders. An order to a `group` leaves out the members that are
+    Direct orders, yours or the player's, go before the other standing orders. An order to a `group` leaves out the members that are
     retreating. A unit that was ordered elsewhere goes back to its standing order 5 seconds after it is done, or 30 after
     an order from the player. `add` it for that to happen at once, or `remove` it to have it stay.
     """
@@ -485,6 +504,7 @@ class SetGroup(ActingParams):
         Literal["combat", "builder"] | None, Field(description="Which of their units join. Starts as combat")
     ] = None
     retreat: Retreat | None = None
+    withdraw: Withdraw | None = None
     attack_when_gathered: AttackWhenGathered | None = None
     defend: Defend | None = None
     scout: Scout | None = None
@@ -535,7 +555,7 @@ class RunScript(ActingParams):
 
     It sees what you see and commands only its group. Direct orders, yours or the player's, go first: they borrow a
     unit, which goes back to the script's last order when it is done. While all units are away, the script pauses. The
-    group keeps retreat and avoid_guns, and no other standing
+    group keeps retreat, withdraw and avoid_guns, and no other standing
     orders.
     """
 
@@ -584,13 +604,13 @@ class SetUpdates(Params):
         float | None, Field(ge=5, le=600, description="Game seconds between scheduled updates. Starts at 60")
     ] = None
     min_gap_seconds: Annotated[
-        float | None, Field(ge=1, le=120, description="Least seconds between two updates. Starts at 20. A new fight, a threatened commander, the start of the match, a new idle factory and nukes do not wait for it")
+        float | None, Field(ge=1, le=120, description="Least seconds between two updates. Starts at 20. A new fight, heavy losses, a threatened commander, the start of the match, a new idle factory and nukes do not wait for it")
     ] = None
     wake_on: Annotated[
         list[EventName] | None,
         Field(
             description="Events that send an update at once; the others wait for the next one. Replaces the list, "
-            "which starts as game_start, game_over, under_attack, commander_threatened, fell_back, unit_idle, army_idle, unit_destroyed, factory_blocked, "
+            "which starts as game_start, game_over, under_attack, commander_threatened, fell_back, heavy_losses, outmatched, unit_idle, army_idle, unit_destroyed, factory_blocked, "
             "standing_order_ended, group_empty, and the script, missile and nuke events"
         ),
     ] = None
@@ -632,6 +652,10 @@ class WaitForUpdate(Params):
     armed units answer attacks near them.
     fell_back means that `count` units at `x`, `z` were losing to an `enemy` that shoots further and keeps away. They
     have gone to `to_x`, `to_z`. Answer with something faster or of longer range, or stay by your turrets.
+    heavy_losses means that a group, or the units in `unit_ids`, has lost the share `lost` of its value in this fight. It comes at each
+    further quarter. `advantage` is how the rest stands against the `enemies` there: below 0.7, pull back at once.
+    outmatched means that the standing order withdraw took a group back (`withdrew`), or keeps it from an attack at
+    `x`, `z` (`held`). Bring more, or something else, before you send it again.
     An under_attack or unit_destroyed event names the `attackers` that you can identify. `unknown_attacker`
     has where the shots of others came from, such as `{"NE": 600}`: from the north-east, and from at least 600 elmos away,
     since you see no enemy nearer. Scout there, or answer with what has a longer range. A factory_blocked event means

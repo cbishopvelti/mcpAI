@@ -8,6 +8,16 @@ describe("MCP bridge strength", function()
 	local units ---@type table<integer, table>
 	local memories ---@type table[]
 	local contacts ---@type table[]
+	local remembered ---@type table[] mobile enemies out of sight
+	local isSeen ---@type boolean
+	local enemies = {
+		getVisible = function()
+			return contacts
+		end,
+		getRemembered = function()
+			return remembered
+		end,
+	}
 	local groups = {
 		getOrderable = function(_, name)
 			if name == "army" then
@@ -18,11 +28,12 @@ describe("MCP bridge strength", function()
 	}
 
 	before_each(function()
-		units, memories, contacts = {}, {}, {}
+		units, memories, contacts, remembered, isSeen = {}, {}, {}, {}, false
 		local damages = { [TANK] = { 100, 0 }, [RAIDER] = { 100, 0 }, [TOWER] = { 100, 0 }, [SOLAR] = { 0, 0 } }
 		damages[FIGHTER] = { 0, 50 }
 		local ranges = { [TANK] = 400, [RAIDER] = 200, [TOWER] = 800, [SOLAR] = 0, [FIGHTER] = 0 }
 		local env = SpecEnv.new({
+			Game = { gameSpeed = 30 },
 			UnitDefs = {
 				[TANK] = { id = TANK, name = "tank", speed = 50, health = 1000, metalCost = 200 },
 				[RAIDER] = { id = RAIDER, name = "raider", speed = 90, health = 1000, metalCost = 50 },
@@ -39,6 +50,9 @@ describe("MCP bridge strength", function()
 				["modules/mcp_bridge/enemy_memory.lua"] = {
 					GetUnseen = function()
 						return memories
+					end,
+					Get = function(_, unitID)
+						return unitID == 100 and { defID = TOWER, x = 5100, z = 5000 } or nil
 					end,
 				},
 				["modules/mcp_bridge/unit_kinds.lua"] = {
@@ -79,7 +93,21 @@ describe("MCP bridge strength", function()
 					return 0
 				end,
 				IsPosInLos = function()
-					return false
+					return isSeen
+				end,
+				GetGameFrame = function()
+					return 9000
+				end,
+				AreTeamsAllied = function(a, b)
+					return a == b
+				end,
+				GetUnitPosition = function(unitID)
+					return units[unitID].x or 5000, 0, 5000
+				end,
+				GetUnitsInCylinder = function(x, _, radius)
+					return table.filterArray(table.sortedKeys(units), function(unitID)
+						return math.abs((units[unitID].x or 5000) - x) <= radius
+					end)
 				end,
 			},
 		})
@@ -92,17 +120,17 @@ describe("MCP bridge strength", function()
 		end
 	end
 
-	local function addEnemies(count, def, x)
+	local function addEnemies(count, def, x, isStanding)
 		for _ = 1, count do
 			contacts[#contacts + 1] =
-				{ unitID = 100 + #contacts, defID = def, x = x or 5000, z = 5000, isMoving = true }
+				{ unitID = 101 + #contacts, defID = def, x = x or 5000, z = 5000, isMoving = not isStanding }
 		end
 	end
 
 	local function compare(params)
 		params = params or {}
 		params.x, params.z = params.x or 5000, params.z or 5000
-		return Strength.Compare(MY_TEAM, params, groups, contacts)
+		return Strength.Compare(MY_TEAM, params, groups, enemies)
 	end
 
 	it("grows with the square of the numbers, and counts the damage taken", function()
@@ -137,15 +165,103 @@ describe("MCP bridge strength", function()
 		assert.same({ tower = 2, tank = 3 }, compare().enemy.units)
 	end)
 
-	it("takes a dot on radar for an average enemy, and leaves out advantage without enemies", function()
+	it("takes a dot on radar for the average enemy unit seen anywhere, and says that this is a guess", function()
 		addOwn(4, TANK)
 		assert.is_nil(compare().advantage)
 		addEnemies(2, nil)
-		assert.same({ unknown = 2 }, compare().enemy.units)
-		assert.equal(4, compare().advantage)
-		addEnemies(2, TANK)
-		assert.same({ unknown = 2, tank = 2 }, compare().enemy.units)
-		assert.equal(1, compare().advantage)
+		local result = compare()
+		assert.same({ unknown = 2 }, result.enemy.units)
+		assert.equal(4, result.advantage)
+		assert.equal(400, result.enemy.metal)
+		assert.matches("2 of 2 enemies are only dots on radar.+your own units", result.warning)
+		addEnemies(3, RAIDER, 9000)
+		result = compare()
+		assert.equal(100, result.enemy.metal)
+		assert.matches("the average enemy unit you saw", result.warning)
+	end)
+
+	it("does not take a camp of dots that stand still for an easy target", function()
+		addOwn(4, TANK)
+		addEnemies(1, nil)
+		addEnemies(20, nil, 5000, true)
+		local result = compare()
+		assert.same({ unknown = 21 }, result.enemy.units)
+		assert.equal(4200, result.enemy.metal)
+		assert.equal(0.04, result.advantage)
+		assert.matches("20 of them stand still", result.warning)
+	end)
+
+	it("warns of a place that nobody sees, and not when most enemies there are known", function()
+		addOwn(4, TANK)
+		assert.matches("do not see this place", compare().warning)
+		isSeen = true
+		assert.is_nil(compare().warning)
+		addEnemies(3, TANK)
+		addEnemies(1, nil)
+		assert.is_nil(compare().warning)
+	end)
+
+	it("knows a dot at the place of a building that it remembers", function()
+		addOwn(4, TANK)
+		contacts = { { unitID = 100, x = 5100, z = 5000 } }
+		assert.same({ tower = 1 }, compare().enemy.units)
+		contacts[1].x = 5200
+		assert.same({ unknown = 1 }, compare().enemy.units)
+	end)
+
+	it(
+		"counts an army that went out of sight lately, once also when it is on radar, until its place is seen empty",
+		function()
+			addOwn(4, TANK)
+			for i = 1, 3 do
+				remembered[i] = { defID = TANK, x = 5200, z = 5000, frame = 9000 - 60 * 30 }
+			end
+			assert.same({ tank = 3 }, compare().enemy.units)
+			addEnemies(2, nil)
+			assert.same({ tank = 3 }, compare().enemy.units)
+			addEnemies(2, nil)
+			assert.same({ tank = 3, unknown = 1 }, compare().enemy.units)
+			contacts, isSeen = {}, true
+			assert.same({}, compare().enemy.units)
+			isSeen = false
+			remembered[1].frame = 9000 - 121 * 30
+			assert.same({ tank = 2 }, compare().enemy.units)
+		end
+	)
+
+	it("judges a fight with all who are near, but without turrets out of reach and dots that stand", function()
+		addOwn(2, TANK)
+		addEnemies(2, TANK, 5400)
+		addEnemies(5, nil, 5400, true)
+		memories = { { defID = TOWER, x = 6100, z = 5000 } }
+		local function assess(...)
+			return Strength.Assess(MY_TEAM, { 1, 2 }, 5000, 5000, enemies, ...)
+		end
+		assert.same({ advantage = 1, enemies = { tank = 2 } }, assess())
+		memories[1].x = 5900
+		assert.same({ tank = 2, tower = 1 }, assess().enemies)
+		memories = {}
+		units[3] = { def = TANK, x = 5500 }
+		units[4] = { def = TOWER, x = 5900 }
+		assert.equal(7.81, assess().advantage) -- four to two, of which one reaches further
+		units[4].x = 6100
+		units[2].x = 8000
+		assert.equal(1, assess().advantage)
+		assert.equal(2.25, assess(true).advantage)
+	end)
+
+	it("finds the unit at the front, once an enemy is near", function()
+		addOwn(2, TANK)
+		units[2].x = 5600
+		addEnemies(1, SOLAR, 5650)
+		addEnemies(1, nil, 5650, true)
+		assert.is_nil(Strength.FindFront(MY_TEAM, { 1, 2 }, enemies))
+		addEnemies(1, TANK, 6700)
+		assert.equal(5600, (Strength.FindFront(MY_TEAM, { 1, 2 }, enemies)))
+		assert.is_nil(Strength.FindFront(MY_TEAM, { 1 }, enemies))
+		contacts, memories = {}, { { defID = TOWER, x = 6100, z = 5000 } }
+		assert.equal(5600, (Strength.FindFront(MY_TEAM, { 1, 2 }, enemies)))
+		assert.is_nil(Strength.FindFront(MY_TEAM, { 1 }, enemies))
 	end)
 
 	it("knows that tanks do not hit aircraft, nor fighters tanks", function()
