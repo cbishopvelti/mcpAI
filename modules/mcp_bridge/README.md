@@ -192,6 +192,12 @@ request sent before it may still arrive after it.
 connection says nothing of that, because it lasts as long as the server does. A server that pushes updates over the
 channel sends none, because its LLM makes calls only when it has something to do.
 
+```json
+{"type":"attack_read","time":754}
+```
+
+The LLM has read of an attack that began at that game second. The widget writes into the game's log how long that took.
+
 ### Updates, widget to server
 
 ```json
@@ -207,7 +213,7 @@ metal is everywhere and `metal_map` is true), `wind_min`, `wind_max`, and `plann
 
 An update is sent when `interval_seconds` of game time have passed, or when an event named in `wake_on` happens and
 `min_gap_seconds` have passed since the last update. The first `under_attack` or `unit_destroyed` of a fight does not wait for that gap. A fight ends after 30 seconds without a hit within
-1500 elmos. `game_start` does not wait either, and neither does the `unit_idle` of a factory that was finished with nothing to make.
+700 elmos. `game_start` does not wait either, and neither does the `unit_idle` of a factory that was finished with nothing to make.
 A client that gets its team in the first minute hears `game_start` then. A paused game sends none, except for `game_over`.
 
 Every event has `event`, `frame`, and `time` (game seconds). Events in

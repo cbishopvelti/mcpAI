@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from bar_mcp.digest import digest_update
+from bar_mcp.digest import digest_update, merge_events
 from bar_mcp.tally import Tally
 
 logger = logging.getLogger(__name__)
@@ -33,6 +33,8 @@ LOCAL_PORTS = range(20000, 32000)
 REQUEST_TIMEOUT = 30.0
 # An LLM that stops listening must not grow this without end. The oldest go first, counted in `dropped_events`.
 MAX_WAITING_EVENTS = 1000
+# What the LLM hears of with the result of any call, because it may go on for long before it asks for an update.
+ATTACKS = {"under_attack", "unit_destroyed", "commander_threatened"}
 
 NO_GAME = (
     "No game is connected. The player has to start a game with no other human players in it, with an AI over MCP or "
@@ -202,6 +204,18 @@ class Inbox:
         self._note_filled()
         return news or None
 
+    def take_attacks(self) -> list[dict[str, Any]]:
+        """The attacks that the LLM has yet to read of. The rest of the update keeps waiting."""
+        if self._update is None or self._has_seat_news():
+            return []
+        attacks = [event for event in self._update["events"] if event.get("event") in ATTACKS]
+        if attacks:
+            self._update["events"] = [event for event in self._update["events"] if event.get("event") not in ATTACKS]
+            if not self._update["events"] and not self._update["dropped_events"]:
+                self._update = None
+            self._note_filled()
+        return merge_events(attacks)
+
     def take_seat(self) -> dict[str, Any] | None:
         """The present seat, if the LLM does not know it yet."""
         if not self._has_seat_news():
@@ -351,6 +365,12 @@ class Game:
         self._calls_running -= 1
         if self._calls_running == 0:
             self._report_activity()
+
+    def report_attacks_read(self, events: list[dict[str, Any]]) -> None:
+        """So that the game's log tells how long the LLM took to hear of each."""
+        for event in events:
+            if event.get("event") == "under_attack" and "time" in event and self._writer is not None:
+                self._writer.write(encode({"type": "attack_read", "time": event["time"]}))
 
     def _report_activity(self) -> None:
         if self._writer is not None and self.reports_activity:

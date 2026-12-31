@@ -67,6 +67,14 @@ for unitDefID, unitDef in pairs(UnitDefs) do
 	end
 end
 
+---Artillery and many others hold their position from the start, which says nothing of what the client wants.
+---@param unitID UnitID
+---@return boolean
+local function isToldToHold(unitID)
+	return Spring.GetUnitStates(unitID).movestate == HOLD_POSITION
+		and UnitDefs[Spring.GetUnitDefID(unitID)].moveState ~= HOLD_POSITION
+end
+
 ---@param teamID TeamID
 ---@return McpIdleUnits
 function IdleUnits.new(teamID)
@@ -280,7 +288,7 @@ function IdleUnits:answerHits(unitIDs, frame)
 				and (unit.restsUntil or 0) <= frame
 				and isNear(unit.x, unit.z, hit.x, hit.z, ANSWER_RADIUS)
 				and isNear(unit.x, unit.z, hit.enemyX, hit.enemyZ, ANSWER_RADIUS)
-				and Spring.GetUnitStates(unitID).movestate ~= HOLD_POSITION
+				and not isToldToHold(unitID)
 		end)
 		local enemyIDs = Troops.GetEnemies(self.teamID, hit.enemyX, hit.enemyZ, STRENGTH_RADIUS)
 		if able[1] and getMetal(enemyIDs) <= MAX_ODDS * getMetal(able) then

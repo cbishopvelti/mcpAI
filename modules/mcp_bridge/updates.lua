@@ -37,7 +37,7 @@ local URGENT = { game_start = true, commander_threatened = true, enemy_nuke_laun
 
 -- The first of these in a place is news that does not wait either. Those that follow in the same fight do.
 local ALARMS = { under_attack = true, unit_destroyed = true }
-local FIGHT_RADIUS = 1500 -- elmos
+local FIGHT_RADIUS = 700 -- elmos, so that a raid beside a long front is a fight of its own
 local FIGHT_SECONDS = 30 -- without a hit, after which the next one is a new fight
 
 -- While the client steers a fight itself

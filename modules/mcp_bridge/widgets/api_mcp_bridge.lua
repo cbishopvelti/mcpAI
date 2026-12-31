@@ -217,6 +217,7 @@ local function greet(clientID, hello)
 		name = ClientNames.MakeUnique(hello.name, isTaken),
 		code = Codes.IsCode(hello.client_key) and hello.client_key or nil,
 		isSettled = false,
+		attackReadings = {},
 	}
 	if hello.reports_activity == true then
 		watch:add(clientID)
@@ -274,6 +275,20 @@ local function onRequest(clientID, request)
 	send(clientID, response)
 end
 
+---Tells how long the client took to read of attacks, which nothing else in the log or the replay does.
+local function logAttackReadings(client)
+	local readings = client.attackReadings
+	if not readings[1] then
+		return
+	end
+	local list = {}
+	for i, reading in ipairs(readings) do
+		list[i] = string.format("%d+%d", reading.time, reading.delay)
+	end
+	log(client.name .. " read of attacks at (game second + seconds until read): " .. table.concat(list, " "))
+	client.attackReadings = {}
+end
+
 local function onLine(clientID, line)
 	local decoded, message = pcall(Json.decode, line)
 	if not decoded or type(message) ~= "table" then
@@ -284,12 +299,16 @@ local function onLine(clientID, line)
 		onRequest(clientID, message)
 	elseif message.type == "activity" then
 		watch:onActivity(clientID, message.active == true)
+	elseif message.type == "attack_read" and type(message.time) == "number" then
+		local readings = clients[clientID].attackReadings
+		readings[#readings + 1] = { time = message.time, delay = Spring.GetGameSeconds() - message.time }
 	end
 end
 
 local function onClose(clientID)
 	local client = clients[clientID]
 	if client then
+		logAttackReadings(client)
 		log(client.name .. " disconnected")
 		seats:remove(clientID)
 		watch:remove(clientID)
@@ -549,6 +568,9 @@ function widget:Shutdown()
 		WG.mcpBridge = nil
 		for name in pairs(GADGET_FUNCTIONS) do
 			widgetHandler:DeregisterGlobal(name)
+		end
+		for _, client in pairs(clients) do
+			logAttackReadings(client)
 		end
 		listener:shutdown()
 	end

@@ -1,6 +1,6 @@
 local SpecEnv = VFS.Include("spec/support/spec_env.lua")
 
-local BUILDER, FACTORY, TANK, GUN, PLANE = 1, 2, 3, 4, 5
+local BUILDER, FACTORY, TANK, GUN, PLANE, ARTILLERY = 1, 2, 3, 4, 5, 6
 local FIGHT, REMOVE, GUARD, MOVE, REPAIR, ATTACK = 16, 2, 25, 10, 40, 20
 local SHIFT, META = 32, 4
 local TEAM, ENEMY = 3, 4
@@ -48,6 +48,7 @@ describe("MCP bridge units without orders", function()
 				[BUILDER] = { name = "armck", speed = 40, canAssist = true },
 				[FACTORY] = { name = "armlab", speed = 0, isFactory = true },
 				[TANK] = { name = "armstump", speed = 80, maxWeaponRange = 350, metalCost = 200 },
+				[ARTILLERY] = { name = "armart", speed = 60, maxWeaponRange = 700, metalCost = 150, moveState = 0 },
 				[GUN] = { name = "armllt", speed = 0, maxWeaponRange = 430, metalCost = 90 },
 				[PLANE] = { name = "armfig", speed = 300, maxWeaponRange = 700, metalCost = 80, canFly = true },
 			},
@@ -202,13 +203,14 @@ describe("MCP bridge units without orders", function()
 		add(3, TANK, 1000, 1000, { moveState = 0 })
 		add(4, TANK, 1000, 1000, { queue = { { MOVE, 0 } } })
 		add(5, PLANE, 1000, 1000)
+		add(6, ARTILLERY, 1000, 1000, { moveState = 0 }) -- as it was built
 		add(8, FACTORY, 1500, 1000)
 		add(9, TANK, 2000, 1000, { team = ENEMY })
 		run(1, 1)
 		idleUnits:onHit(8, 9, 30)
 		run(2, 2)
 		assert.equal(1, #messages)
-		assert.same({ 1 }, messages[1].unitIDs)
+		assert.same({ 1, 6 }, messages[1].unitIDs)
 		assert.same({ 2000, 10, 1000 }, messages[1].params)
 		obey()
 

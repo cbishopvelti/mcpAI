@@ -716,3 +716,27 @@ def test_a_loaded_game_is_told_and_ends_old_news():
             assert "loaded" in news["seat"]
 
     asyncio.run(scenario())
+
+
+def test_any_result_brings_the_attacks_that_the_llm_has_not_read():
+    async def scenario():
+        async with match() as (_, player, client):
+            attack = {"event": "under_attack", "time": 7, "x": 10, "z": 20, "count": 2, "names": ["armmex"]}
+            await player.send(update("unit_idle", reason="event") | {"events": [{"event": "unit_idle"}, attack]})
+            asked = asyncio.create_task(client.call_tool("get_map", {}))
+            await player.answer(ok=True, result={})
+            content = (await asked).content
+            told = {"event": "under_attack", "time": 7, "x": 10, "z": 20, "units": ["armmex"], "hits": 2}
+            assert json.loads(content[1].text) == {"attacks": [told]}
+            assert await player.receive() == {"type": "attack_read", "time": 7}
+            # The rest still waits, and the attack is not told again.
+            assert (await call(client, "wait_for_update"))["events"] == [{"event": "unit_idle"}]
+
+    asyncio.run(scenario())
+
+
+def test_an_update_of_attacks_alone_is_over_once_they_are_read():
+    inbox = Inbox()
+    inbox.add_update({"summary": {}, "events": [{"event": "under_attack", "x": 1, "z": 1, "names": ["armmex"]}]})
+    assert len(inbox.take_attacks()) == 1
+    assert inbox.take_attacks() == [] and inbox.take() is None
