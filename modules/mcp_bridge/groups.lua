@@ -15,7 +15,7 @@ local NO_ORDER = "none"
 -- Each has all of the group go somewhere, so a group can have only one.
 local POSTS = { "defend", "attack_when_gathered", "scout" }
 -- The standing orders that a group keeps while a script commands it.
-local BESIDE_SCRIPTS = { retreat = true, withdraw = true, avoid_guns = true }
+local BESIDE_SCRIPTS = { retreat = true, withdraw = true, avoid_guns = true, stay_within = true }
 -- After its direct order a unit stays idle for so long before the group has it back, so that another order can follow.
 local RETURN_FRAMES = 5 * Game.gameSpeed
 -- A person may have put it there on purpose, and is slower.
@@ -256,6 +256,17 @@ function Groups:takeBack(group)
 	end
 end
 
+---Whether the unit's group lets it go there.
+---@param unitID UnitID
+---@param x number
+---@param z number
+---@param margin number?
+---@return boolean
+function Groups:mayGo(unitID, x, z, margin)
+	local group = self.groupByUnitID[unitID]
+	return group == nil or Troops.IsInBounds(group.orders, x, z, margin)
+end
+
 ---To be called once a second.
 function Groups:tick()
 	self:answerCalls()
@@ -494,7 +505,7 @@ function Groups:getScripted(name)
 	if group then
 		for _, unitID in ipairs(table.sortedKeys(group.members)) do
 			local member = group.members[unitID]
-			local isTurningBack = member.heldBy and not self.callbacks.isIdle(unitID)
+			local isTurningBack = (member.heldBy or member.turnedBackFrame) and not self.callbacks.isIdle(unitID)
 			local isLeaving = member.retreat or member.withdraw or isTurningBack
 			if self:isOwnUnit(unitID) and not isLeaving and not member.direct then
 				unitIDs[#unitIDs + 1] = unitID
@@ -537,7 +548,8 @@ end
 ---@param unitIDs UnitID[] of a script's group
 function Groups:onScriptOrder(unitIDs)
 	for _, unitID in ipairs(unitIDs) do
-		self.groupByUnitID[unitID].members[unitID].heldBy = nil
+		local member = self.groupByUnitID[unitID].members[unitID]
+		member.heldBy, member.turnedBackFrame = nil, nil
 	end
 end
 
@@ -653,6 +665,8 @@ function Groups:readChanges(group, params)
 	if #table.filterArray(POSTS, isActive) > 1 then
 		return nil,
 			"A group does only one of " .. table.concat(POSTS, ", ") .. ". Put the other in cancel, or make two groups"
+	elseif isActive("stay_within") and table.any(POSTS, isActive) then
+		return nil, "stay_within does not go with " .. table.concat(POSTS, ", ") .. ", which send the group elsewhere"
 	end
 	return changes
 end

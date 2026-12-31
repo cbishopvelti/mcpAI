@@ -304,7 +304,7 @@ describe("MCP Bridge gadget", function()
 							employBuilders = function()
 								employed[#employed + 1] = teamID
 							end,
-							employArmed = function(_, isStandingBy, _, tell)
+							employArmed = function(_, isStandingBy, _, _, tell)
 								if isArmyNews and teamID == RED and not isStandingBy(12) then
 									isArmyNews = false
 									tell(12)

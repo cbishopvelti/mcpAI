@@ -347,9 +347,9 @@ estimates without a source.
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `give_orders` | `orders`, a list of up to 100 | `results`, one per order in the same sequence: `ok`, `units` (count), `error`, `skipped`, the IDs that are dead or not the team's, `retreating`, how many of a `group` were left out, `places` of a `build` order, the `[x, z]` of each building, and `cannot_reach`, the builders that were left out of it because they have no way there. `abandoned` has the buildings that the order leaves [unfinished](#unfinished-buildings). `returns_to` names the groups whose script or standing order has the units back [after the order](#groups-and-standing-orders), and `taken_from` those that do not, because `patrol` and `guard` never end |
+| `give_orders` | `orders`, a list of up to 100 | `results`, one per order in the same sequence: `ok`, `units` (count), `error`, `skipped`, the IDs that are dead or not the team's, `retreating`, how many of a `group` were left out, `places` of a `build` order, the `[x, z]` of each building, and `cannot_reach`, the builders that were left out of it because they have no way there. `resumed` has the IDs of those that stood there [unfinished](#unfinished-buildings), and `abandoned` the buildings that the order leaves so. `kept_back` lists the units that `stay_within` turns back before they get there. `returns_to` names the groups whose script or standing order has the units back [after the order](#groups-and-standing-orders), and `taken_from` those that do not, because `patrol` and `guard` never end |
 | `plan_opening` | `steps`, a list of up to 20: `name`, `count`, `dx`, `dz` (elmos from the builder, default 0), `then_produce` | `steps` (count). Refused after the first minute. See [below](#the-planned-opening) |
-| `set_group` | `group`, `add`, `remove`, `join_from`, `join_kind`, `retreat`, `attack_when_gathered`, `defend`, `scout`, `avoid_guns`, `balance_economy`, `rebuild`, `claim_metal`, `reclaim`, `cancel`, `disband` | The group, as [below](#groups-and-standing-orders), and `skipped` for the IDs in `add` that are dead or not the team's |
+| `set_group` | `group`, `add`, `remove`, `join_from`, `join_kind`, `retreat`, `attack_when_gathered`, `defend`, `scout`, `avoid_guns`, `stay_within`, `balance_economy`, `rebuild`, `claim_metal`, `reclaim`, `cancel`, `disband` | The group, as [below](#groups-and-standing-orders), and `skipped` for the IDs in `add` that are dead or not the team's |
 | `run_script` | `group`, `name`, `code` (Lua, up to 16000 characters; without it, the script `name` of the library runs), `description`, `args` (an object) | `group`, `script`, `not_saved` (why, if the library could not keep it), `state` (`running` or `ended`), `problem`. An error, with the line, when the script fails before its first pause. See [below](#scripts) |
 | `stop_script` | `group` | `group`, `state` (`stopped`) |
 | `set_updates` | `interval_seconds` (5 to 600), `min_gap_seconds` (1 to 120), `wake_on` (event names), `micro_seconds` (0 to 300: for that long, an interval of 5 and a gap of 1, then as before); each optional | The settings now in force |
@@ -370,7 +370,7 @@ that order. `finish_first: true` replaces the queue too, but the units first fin
 | `reclaim` | `target_id`, `feature_id`, or `x`, `z`, `radius` |
 | `resurrect` | `feature_id`, or `x`, `z`, `radius` |
 | `unload` | `x`, `z`, `radius` (default 100) |
-| `build` | `name`, `x`, `z`, `facing` (default 0), `count` (default 1, max 20), `radius` (default 600, max 2000). Each building goes to the nearest legal place within `radius`, as `find_build_position` gives it. With `count` the units build one after another, and fewer when no more fit. A factory takes `then_produce`, a list of 1 to 20 `{"name", "count"}` (`count` default 1, max 100), which goes into its queue as soon as it is finished |
+| `build` | `name`, `x`, `z`, `facing` (default 0), `count` (default 1, max 20), `radius` (default 600, max 2000). Each building goes to the nearest legal place within `radius`, as `find_build_position` gives it, but an extractor to the spot with the shortest way for the first of the builders from `x`, `z`, and first to [what stands unfinished](#unfinished-buildings). With `count` the units build one after another, and fewer when no more fit. A factory takes `then_produce`, a list of 1 to 20 `{"name", "count"}` (`count` default 1, max 100), which goes into its queue as soon as it is finished |
 | `produce` | `name`, `count` (default 1, max 100), `first` (default false): factories. Appended, or with `first` put behind the unit under construction and made once |
 | `dgun` | `target_id`, or `x`, `z`. Refused for units without such a weapon |
 | `stockpile` | `count`, from 0 to the limit of the unit type: how many missiles each unit keeps. As a state, it leaves the queue alone |
@@ -389,7 +389,12 @@ builder of the team is at it, on its way to it or told to `repair` it in the sam
 `name` and `build_progress` (0 to 1). `repair` with that ID as `target_id` finishes it. With `finish_first` it does not come to
 that. Units in a factory are not meant: the factory goes on with them.
 
-The server returns a result with `abandoned` at once, even with `then_wait`, because the building is lost soon.
+A `build` order goes on with a building of the same type that the team began, when nobody else is at it or on the way to
+it, and one of the builders gets there. It must stand within 300 elmos of the place, or for an extractor within `radius`.
+When there is no other place within `radius`, any unfinished one of the type there will do, also with a builder at it.
+`places` then has where it stands, and `resumed` its ID.
+
+The server returns a result with `abandoned` or `kept_back` at once, even with `then_wait`, because the building is lost soon.
 
 ### Priorities
 
@@ -587,12 +592,13 @@ has one kind:
 | `defend` | `x`, `z`, `radius` (max 5000), `help_radius` | The members wait at the place, and fight visible enemies within the radius. When something that moves on the ground hits the team from up to 1500 elmos further out, they go after it, unless the enemies there are worth more than 1.5 times their metal. With `help_radius`, they also go to a constructor or commander of the team that an enemy hits within that distance of the place. Of several such groups the nearest goes |
 | `scout` | `x`, `z`, `radius` (all three left out: the whole map), `every` (30 to 3600 seconds, default 120) | Each member goes to the nearest place that was out of sight for that long and that no other goes to, and home when none is left. Where a scout is lost, none goes for 5 minutes |
 | `avoid_guns` | `min_range` (default 800, max 2500) | Members that do not fly stop 150 elmos before the reach of a known enemy defence with at least that range, and wait where they last were safe. Guns that reach further than 2500 are ignored, because they reach most of the map |
+| `stay_within` | `x`, `z`, `radius` | Members that leave the area are sent back to just inside it, whatever took them out |
 | `balance_economy` | `x`, `z`, `radius` (max 2000), `power` and `build_power` (buildings; at least one), `limit` (default 10, max 100) | Idle builders put up `power` when energy would run out within 30 seconds, and `build_power` when metal is above 60% of storage and rising. One building at a time, with all of them on it. Ends at the limit, or when no place is left |
 | `rebuild` | `unit_ids` (buildings) | Idle builders replace these buildings when they are destroyed. Given again, it adds buildings |
-| `claim_metal` | `name` (an extractor), `x`, `z`, `radius` | Idle builders put extractors on the free metal spots within the radius |
+| `claim_metal` | `name` (an extractor), `x`, `z`, `radius`, `turret` (an armed building, optional) | Each idle builder puts an extractor on the free metal spot within the radius to which it has the shortest way, and then the `turret` beside it, on the side away from the team's start, unless one stands within 300 elmos of the spot. Where an enemy killed a builder of the team, spots within 800 elmos, and the one that it was going to, are left out for 3 minutes. Given again, it forgets that |
 | `reclaim` | `x`, `z`, `radius` | Idle builders reclaim features with metal within the radius, up to 5 in a trip, unless the metal storage is almost full |
 
-A group has one standing order of each kind, and only one of `defend`, `attack_when_gathered` and `scout`. Builders look
+A group has one standing order of each kind, and only one of `defend`, `attack_when_gathered` and `scout`, none of which goes with `stay_within`. Builders look
 for work in the order `balance_economy`, `rebuild`, `claim_metal`, `reclaim`. `cancel` takes a list
 of kinds. A unit is in one group at most, and adding it to another moves it. `join_from` lists factories whose new units
 of `join_kind` (`combat`, the default, or `builder`) join by themselves. A call with an error changes nothing.
@@ -608,6 +614,9 @@ Who goes first:
 - An order to a `group` leaves out the members that are retreating.
 - `avoid_guns` lets a client's `fight` or `attack` go ahead when it leads to a place within the gun's reach, and stops
   all else. A unit that carries out a person's order is left alone.
+- `stay_within` turns back a unit with a direct order of the client too, and a script's, but not one with a person's order
+  or one that retreats or withdraws. A unit inside may work on or shoot at what is outside. The other standing orders of the group, and
+  units that find work for themselves, leave out what is outside.
 - Builders stay away while armed enemies, or enemy defences seen earlier, reach the site.
 - A building that the team removes on purpose is no longer rebuilt, and an upgrade takes the place of the old one.
 
@@ -636,7 +645,7 @@ Each group in the results has:
 | `x`, `z`, `health` | The centre and the mean health of its units. `health` is 0 to 1, left out when it rounds to 1 |
 | `orders` | `{order: count}`, `none` included |
 | `join_from`, `join_kind` | Present when factories feed the group |
-| `standing_orders` | By kind, the fields it was given and how far it is: `retreating` (unit IDs), `withdrawing` (count), `gathered` and `on_the_way`, `defenders` and `fighting`, `buildings` (count) and `missing`, `under_way` with `open_spots` and `out_of_reach` (how many of those its builders cannot get to), `wrecks_left` or `overdue` places, `guns` known and units `held`, `built` and `building`, and `waiting_for`, why nothing happens |
+| `standing_orders` | By kind, the fields it was given and how far it is: `retreating` (unit IDs), `withdrawing` (count), `gathered` and `on_the_way`, `defenders` and `fighting`, `buildings` (count) and `missing`, `under_way` with `open_spots`, `out_of_reach` (how many of those its builders cannot get to) and `deadly_spots` (left out because builders died there), `outside` (count), `wrecks_left` or `overdue` places, `guns` known and units `held`, `built` and `building`, and `waiting_for`, why nothing happens |
 | `on_direct_orders` | How many units a direct order keeps from all this, or their IDs when `list_groups` names the group |
 
 `script` is `true` while a script commands the group.
@@ -664,8 +673,8 @@ What keeps a script in bounds:
 A direct order wins over a script as it does over a standing order, and the script has the unit back in the same way. The
 unit then gets the script's last order again, as one does that `add` names, with those queued behind it, because the script may have no reason to repeat
 it. That is left out when one of them is no `move`, `fight`, `patrol`, `guard` or `attack` on a unit. While all units of
-the group are away, on direct orders or retreating, the script pauses. `retreat` and `withdraw` go on beside a script, and so does
-`avoid_guns`, which lets the script have a unit back once it has turned round. A group with another standing order takes
+the group are away, on direct orders or retreating, the script pauses. `retreat` and `withdraw` go on beside a script, and so do
+`avoid_guns` and `stay_within`, which let the script have a unit back once it has turned round. A group with another standing order takes
 no script, and a group with a script no other standing order.
 
 The player can keep clients from writing scripts, with a button in the panel: the engine setting `MCPNewScripts`, 0 for no.

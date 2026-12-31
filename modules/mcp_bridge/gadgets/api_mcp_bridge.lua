@@ -760,8 +760,11 @@ local function employIdle(view, frame)
 	local function isStandingBy(unitID)
 		return view.groups:isStandingBy(unitID) or view.combatMicro:isAway(unitID)
 	end
-	view.idleUnits:employBuilders(isStandingBy, frame)
-	view.idleUnits:employArmed(isStandingBy, frame, function(unitID)
+	local function mayGo(unitID, x, z)
+		return view.groups:mayGo(unitID, x, z)
+	end
+	view.idleUnits:employBuilders(isStandingBy, mayGo, frame)
+	view.idleUnits:employArmed(isStandingBy, mayGo, frame, function(unitID)
 		recordUnit(view, "army_idle", unitID)
 	end)
 end

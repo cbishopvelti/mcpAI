@@ -34,6 +34,8 @@ local CROWD_RADIUS, CROWD_RADIUS_PER_ROOT = 200, 40 -- elmos
 ---@field isAtHome boolean? false while it scouts
 ---@field home { x: number, z: number }? where it goes after scouting
 ---@field sentFrame integer? when it was last sent to where it waits
+---@field turnedBackFrame integer? when it was last sent back into the area that it is to stay within
+---@field quietUntil integer? frame until which that is not told again
 
 ---@class McpTroops what the standing orders need of a group and its team
 ---@field teamID TeamID
@@ -120,6 +122,28 @@ end
 function Troops.GetDistance(unitID, x, z)
 	local unitX, _, unitZ = Spring.GetUnitPosition(unitID)
 	return math.sqrt(math.distance2dSquared(unitX, unitZ, x, z))
+end
+
+---@param orders table<string, table> a group's standing orders
+---@param x number
+---@param z number
+---@param margin number? how far outside it still counts
+---@return boolean isInBounds whether the group may go there; true when it is not bound to an area
+function Troops.IsInBounds(orders, x, z, margin)
+	local bounds = orders.stay_within
+	if not bounds then
+		return true
+	end
+	local radius = bounds.radius + (margin or 0)
+	return math.distance2dSquared(x, z, bounds.x, bounds.z) <= radius * radius
+end
+
+---@param orders table<string, table> a group's standing orders
+---@param unitID UnitID
+---@return boolean
+function Troops.IsUnitInBounds(orders, unitID)
+	local x, _, z = Spring.GetUnitPosition(unitID)
+	return Troops.IsInBounds(orders, x, z)
 end
 
 ---@param unitIDs UnitID[]

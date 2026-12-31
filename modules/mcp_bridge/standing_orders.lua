@@ -13,6 +13,7 @@ return {
 		avoid_guns = require("modules/mcp_bridge/standing_orders/avoid_guns"),
 		balance_economy = require("modules/mcp_bridge/standing_orders/balance_economy"),
 		reclaim = require("modules/mcp_bridge/standing_orders/reclaim"),
+		stay_within = require("modules/mcp_bridge/standing_orders/stay_within"),
 	}, ---@type table<string, McpStandingOrder>
 	-- The first has first call on a unit.
 	SEQUENCE = {
@@ -22,6 +23,7 @@ return {
 		"attack_when_gathered",
 		"scout",
 		"avoid_guns",
+		"stay_within",
 		"balance_economy",
 		"rebuild",
 		"claim_metal",

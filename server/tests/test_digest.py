@@ -173,4 +173,5 @@ def test_an_unfinished_building_needs_attention_and_a_dead_unit_does_not() -> No
     left = digest_order_results({"results": [{"ok": True, "units": 2, "abandoned": [site]}]}, orders)
     assert left == {"done": 0, "others": [{"order": 1, "ok": True, "units": 2, "abandoned": [site]}]}
     assert needs_attention(left)
+    assert needs_attention(digest_order_results({"results": [{"ok": True, "units": 2, "kept_back": [1]}]}, orders))
     assert not needs_attention(digest_order_results({"results": [{"ok": True, "units": 1, "skipped": [2]}]}, orders))

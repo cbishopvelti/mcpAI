@@ -52,7 +52,7 @@ FIGHT
 - turretheavy, turretantiheavy and staticarty only fire while linked to 50 energy of power plants: kill the plants or pylons.
 
 DEFEND
-turretlaser at outer extractors, turretriot against raiders, turretmissile against aircraft and skirmishers. Build real anti-air (turretaalaser, turretaaflak) once enemy planes show. Keep the commander behind the front.
+turretlaser at outer extractors, turretriot against raiders, turretmissile against aircraft and skirmishers. Build real anti-air (turretaalaser, turretaaflak) once enemy planes show. Keep the commander behind the front (stay_within).
 
 NUKES
 staticnuke is very expensive, and builds a missile only when ordered: `stockpile` with a count. staticantinuke stops missiles aimed near it.

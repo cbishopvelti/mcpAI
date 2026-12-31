@@ -51,6 +51,7 @@ StandingOrder = Literal[
     "defend",
     "scout",
     "avoid_guns",
+    "stay_within",
     "balance_economy",
     "rebuild",
     "claim_metal",
@@ -300,7 +301,8 @@ class GiveOrders(ActingParams):
     - unload: `x`, `z`, optional `radius` (default 100)
     - build: `name`, `x`, `z`, optional `count`, `radius` (default 600) and `facing`. For builders. Each building goes to
       the nearest legal place within `radius` of `x`, `z`, clear of all that is queued, and an extractor to the nearest
-      free spot, so roughly the right position is enough. All `unit_ids` build it together, without those listed in
+      free spot, by the way that the builders walk, so roughly the right position is enough. A half-built one of the same
+      type near there, with nobody at it, is finished instead: `resumed` has its ID. All `unit_ids` build it together, without those listed in
       `cannot_reach`, which have no way there.
       Give a factory `then_produce`, such as `[{"name": "armck", "count": 2}]`: it starts on that the moment it is
       finished. Without it, it stands idle until you have heard of it and answered.
@@ -325,6 +327,9 @@ class GiveOrders(ActingParams):
 
     `abandoned` lists half-built buildings that nobody builds any more because of the order, and that will decay. Unless
     you meant that, have a builder `repair` its `unit_id`. `finish_first: true` avoids it.
+
+    `kept_back` lists the units that turn back before they get there, because their group has `stay_within`. Cancel that
+    or `remove` them if you mean it.
 
     To chain orders for a unit, such as several buildings, set `queue: true` on all but the first. Queueing an order the
     unit already has cancels it. Units that have died are left out, and the result lists them in `skipped`; the others
@@ -429,6 +434,14 @@ class AvoidGuns(Params):
     ] = None
 
 
+class StayWithin(Params):
+    """The members never leave this area, such as a commander the base: at its edge they turn back."""
+
+    x: X
+    z: Z
+    radius: Radius
+
+
 class BalanceEconomy(Params):
     """Builders add `power` when energy is about to run out, or `build_power` when metal piles up, near `x`, `z`."""
 
@@ -450,12 +463,18 @@ class Rebuild(Params):
 
 
 class ClaimMetal(Params):
-    """Builders put an extractor on every free metal spot in the area, nearest first."""
+    """Builders put an extractor on every free metal spot in the area, the shortest walk first.
+
+    For 3 minutes they skip spots near where an enemy killed a builder.
+    """
 
     name: Annotated[str, Field(description="Extractor to build")]
     x: X
     z: Z
     radius: Radius
+    turret: Annotated[
+        str | None, Field(description="Light turret to build beside each, against raiders. The same builders make it")
+    ] = None
 
 
 class Reclaim(Params):
@@ -476,13 +495,14 @@ class SetGroup(ActingParams):
 
     - A unit is in one group at most. `give_orders` takes `group` instead of `unit_ids`.
     - A group has one standing order of each kind. Giving it again replaces it, except that `rebuild` adds buildings.
-      Only one of attack_when_gathered, defend and scout.
+      Only one of attack_when_gathered, defend and scout, and none of them with stay_within.
     - retreat: choose a place with construction turrets or builders, because units repair themselves slowly.
     - withdraw: give it to every army, because one that meets a stronger enemy is dead before you can answer. It goes
       before your direct orders, but not the player's. While the group withdraws, orders to the `group` leave its units out. To
       send them anyway, give `unit_ids`, or cancel it. attack_when_gathered and defend hold back until `advantage` is a quarter above `below`.
     - attack_when_gathered: with `join_from` and `repeat`, a factory sends one wave after another.
     - avoid_guns: a `fight` or `attack` that leads to a place within the gun's reach is an assault, and goes ahead.
+    - stay_within: goes before your own orders, but not the player's. Units still build and shoot across the edge.
     - balance_economy, rebuild, claim_metal, reclaim: idle builders of the group do this, in this order, so give it
       builders with nothing else to do. They hold off while armed enemies are near. A building that you or the player
       removes on purpose is not rebuilt.
@@ -509,6 +529,7 @@ class SetGroup(ActingParams):
     defend: Defend | None = None
     scout: Scout | None = None
     avoid_guns: AvoidGuns | None = None
+    stay_within: StayWithin | None = None
     balance_economy: BalanceEconomy | None = None
     rebuild: Rebuild | None = None
     claim_metal: ClaimMetal | None = None
@@ -555,8 +576,8 @@ class RunScript(ActingParams):
 
     It sees what you see and commands only its group. Direct orders, yours or the player's, go first: they borrow a
     unit, which goes back to the script's last order when it is done. While all units are away, the script pauses. The
-    group keeps retreat, withdraw and avoid_guns, and no other standing
-    orders.
+    group keeps retreat, withdraw, avoid_guns and stay_within, and no
+    other standing orders.
     """
 
     group: Annotated[str, Field(description="A group of set_group")]

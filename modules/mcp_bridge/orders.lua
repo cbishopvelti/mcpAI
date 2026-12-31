@@ -13,6 +13,7 @@ local UnitBlocking = require("common/unitBlocking")
 
 local MAX_ORDERS = 100
 local MAX_PRODUCE = 100
+local RESUME_RADIUS = 300 -- elmos, because a building may stand beside where it was asked for
 local MAX_BUILD = 20
 local MAX_PRODUCTIONS = 20
 local MAX_BUILD_RADIUS = 2000
@@ -373,10 +374,32 @@ local function readProductions(order, factoryDefID)
 	return productions
 end
 
+---Finds a building of this type that was begun and left, because one is cheaper to finish than two are to build.
+---@param teamID TeamID
+---@param unitDefID UnitDefID
+---@param around MCPArea
+---@param makers UnitID[]
+---@param isLeaving boolean whether they give up what they are at
+---@param resumed UnitID[] those that the order has already
+---@param isLastResort boolean whether no other place is left. Then it may also be further off, or have a builder
+---@return { x: number, z: number, facing: integer, siteID: UnitID }?
+local function findUnfinished(teamID, unitDefID, around, makers, isLeaving, resumed, isLastResort)
+	local isAnywhere = isLastResort or GameFacts.IsExtractor(UnitDefs[unitDefID])
+	local radius = isAnywhere and around.radius or math.min(around.radius, RESUME_RADIUS)
+	local siteID = Unfinished.Find(teamID, unitDefID, { x = around.x, z = around.z, radius = radius }, function(unitID)
+		local x, _, z = Spring.GetUnitPosition(unitID)
+		return not table.contains(resumed, unitID) and Reach.Split(makers, x, z)[1] ~= nil
+	end, not isLastResort and (isLeaving and makers or {}) or nil)
+	if siteID then
+		local x, _, z = Spring.GetUnitPosition(siteID)
+		return { x = x, z = z, facing = Spring.GetUnitBuildFacing(siteID) or 0, siteID = siteID }
+	end
+end
+
 ---Puts each building on the nearest legal place, because the LLM cannot see what is in the way.
 ---@return integer? unitCount
 ---@return string? err
----@return { places: integer[][], cannot_reach: UnitID[]? }? details where the buildings go, and who is left out
+---@return { places: integer[][], cannot_reach: UnitID[]?, resumed: UnitID[]? }? details where the buildings go, who is left out, and which of the places have an unfinished one
 local function giveBuild(teamID, order, unitIDs)
 	local unitDefID, makers = readMakers(teamID, order, unitIDs, false)
 	if not unitDefID then
@@ -398,17 +421,26 @@ local function giveBuild(teamID, order, unitIDs)
 	end
 	local around = { x = area[1], z = area[3], radius = math.min(area[4], MAX_BUILD_RADIUS) }
 
-	local places, unable = {}, {}
+	local isLeaving = not order.queue and not order.finish_first
+	local places, unable, resumed = {}, {}, {}
 	for i = 1, count do
 		local isReplacing = i == 1 and not order.queue
-		local position, placeErr = BuildPlaces.Find(
-			teamID,
-			unitDefID,
-			around,
-			facing,
-			isReplacing and makers or nil,
-			makers --[[@as UnitID[] ]]
-		)
+		local position =
+			findUnfinished(teamID, unitDefID, around, makers --[[@as UnitID[] ]], isLeaving, resumed, false)
+		local placeErr
+		if not position then
+			position, placeErr = BuildPlaces.Find(
+				teamID,
+				unitDefID,
+				around,
+				facing,
+				isReplacing and makers or nil,
+				makers --[[@as UnitID[] ]]
+			)
+		end
+		if not position and i == 1 then
+			position = findUnfinished(teamID, unitDefID, around, makers --[[@as UnitID[] ]], isLeaving, resumed, true)
+		end
 		if not position then
 			if i == 1 then
 				return nil, placeErr --[[@as string]]
@@ -419,18 +451,22 @@ local function giveBuild(teamID, order, unitIDs)
 			makers, unable = Reach.Split(makers --[[@as UnitID[] ]], position.x, position.z)
 		end
 		if isReplacing then
-			BuildSites.Forget(makers)
+			BuildSites.Forget(makers, order.finish_first)
 		end
-		local x, z = position.x, position.z
-		BuildSites.Remember(makers, { defID = unitDefID, x = x, z = z, facing = facing })
-		local params = { x, Spring.GetGroundHeight(x, z), z, facing }
+		resumed[#resumed + 1] = position.siteID
+		local x, z, siteFacing = position.x, position.z, position.facing or facing
+		BuildSites.Remember(makers, { defID = unitDefID, x = x, z = z, facing = siteFacing })
+		-- builders that arrive where one of this type stands unfinished go on with it
+		local params = { x, Spring.GetGroundHeight(x, z), z, siteFacing }
 		send(teamID, makers, -unitDefID, params, isReplacing and getReplacingOptions(order) or { "shift" })
 		places[i] = { x, z }
 		if isFactoryByDefID[unitDefID] then
 			FirstProduction.Plan(teamID, order.name, x, z, productions)
 		end
 	end
-	return #makers, nil, { places = places, cannot_reach = unable[1] and unable or nil }
+	return #makers,
+		nil,
+		{ places = places, cannot_reach = unable[1] and unable or nil, resumed = resumed[1] and resumed or nil }
 end
 
 ---@param isWaiting boolean
@@ -488,7 +524,7 @@ end
 
 ---@return integer unitCount
 local function giveStop(teamID, order, unitIDs)
-	BuildSites.Forget(unitIDs)
+	BuildSites.Forget(unitIDs, order.finish_first)
 	local factories, others = splitFactories(unitIDs)
 	if factories[1] then
 		-- the engine's stop leaves a factory's queue as it is, and a factory that waits goes on waiting
@@ -534,7 +570,7 @@ end
 
 ---@return integer? unitCount
 ---@return string? err
----@return { launch: table?, places: integer[][]?, cannot_reach: UnitID[]? }? details
+---@return { launch: table?, places: integer[][]?, cannot_reach: UnitID[]?, resumed: UnitID[]? }? details
 local function giveToUnits(teamID, order, unitIDs)
 	if order.command == "stop" then
 		return giveStop(teamID, order, unitIDs)
@@ -563,10 +599,38 @@ local function giveToUnits(teamID, order, unitIDs)
 		options = { "shift" }
 	elseif not command.isState then
 		options = getReplacingOptions(order)
-		BuildSites.Forget(unitIDs)
+		BuildSites.Forget(unitIDs, order.finish_first)
 	end
 	send(teamID, unitIDs, command.id, params, options)
 	return #unitIDs, nil, { launch = describeLaunch(teamID, order, unitIDs, params) }
+end
+
+-- With these a unit goes all the way. For the others it stops where its tools or weapons reach the target.
+local GOES_THERE = { move = true, fight = true, patrol = true, guard = true, load = true, unload = true }
+
+---@param order table one that was given
+---@param places integer[][]? of its buildings
+---@param unitIDs UnitID[]
+---@param groups McpGroups
+---@return UnitID[]? keptBack those whose standing order turns them back before they get there
+local function findKeptBack(order, places, unitIDs, groups)
+	local targets = places
+	if not targets and order.target_id then
+		local x, _, z = Spring.GetUnitPosition(order.target_id)
+		targets = x and { { x, z } }
+	elseif not targets and order.x and order.z then
+		targets = { { order.x, order.z } }
+	end
+	local keptBack = table.filterArray(unitIDs, function(unitID)
+		local unitDef = UnitDefs[Spring.GetUnitDefID(unitID)]
+		local reach = not GOES_THERE[order.command]
+				and math.max(unitDef.buildDistance or 0, unitDef.maxWeaponRange or 0)
+			or 0
+		return table.any(targets or {}, function(target)
+			return not groups:mayGo(unitID, target[1], target[2], reach)
+		end)
+	end)
+	return keptBack[1] and keptBack or nil
 end
 
 -- Units that carry these out are never done, so their groups do not get them back by themselves.
@@ -618,13 +682,17 @@ local function giveOrder(teamID, order, groups, isKnownSite)
 		end
 	end
 	local unitCount, err, details = giveToUnits(teamID, order, unitIDs)
-	local interrupted, abandoned
+	local interrupted, abandoned, keptBack
 	if unitCount and not (COMMANDS[order.command] or {}).isState then
 		unitIDs = without(unitIDs, details and details.cannot_reach) -- these go on with what they had
 		if not order.queue and not order.finish_first then
+			for _, siteID in ipairs(details and details.resumed or {}) do
+				isKnownSite[siteID] = true
+			end
 			-- the units still have their old orders, because the new ones are on their way to the simulation
 			abandoned = Unfinished.FindAbandoned(teamID, unitIDs, isKnownSite)
 		end
+		keptBack = findKeptBack(order, details and details.places, unitIDs, groups)
 		interrupted = groups:onDirectOrder(unitIDs, false)
 		interrupted = interrupted[1] and interrupted or nil
 	end
@@ -636,8 +704,10 @@ local function giveOrder(teamID, order, groups, isKnownSite)
 		returns_to = not isEndless and interrupted or nil,
 		taken_from = isEndless and interrupted or nil,
 		abandoned = abandoned,
+		kept_back = keptBack,
 		launch = details and details.launch,
 		places = details and details.places,
+		resumed = details and details.resumed,
 		cannot_reach = details and details.cannot_reach,
 		skipped = skipped and skipped[1] and skipped or nil,
 		retreating = retreating and retreating > 0 and retreating or nil,

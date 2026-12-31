@@ -50,6 +50,10 @@ local function addSites(unitID, sites)
 	end
 end
 
+-- until which frame the unit may still be at the building that an order had it leave
+---@type table<UnitID, integer>
+local leavesUntil = table.ensureTable(GG, "mcpLeftBuildSites")
+
 local BuildSites = {}
 
 ---@param unitIDs UnitID[]
@@ -90,12 +94,21 @@ end
 
 ---For an order that replaces the queue.
 ---@param unitIDs UnitID[]
-function BuildSites.Forget(unitIDs)
+---@param isFinishing boolean? whether they first finish the building that they are at
+function BuildSites.Forget(unitIDs, isFinishing)
 	local expires = Spring.GetGameFrame() + CONFIRM_SECONDS * Game.gameSpeed
 	for _, unitID in ipairs(unitIDs) do
 		unconfirmed[unitID] = nil
 		staleUntil[unitID] = expires
+		leavesUntil[unitID] = not isFinishing and expires or nil
 	end
+end
+
+---Whether the unit was just told to leave what it is building.
+---@param unitID UnitID
+---@return boolean
+function BuildSites.IsLeaving(unitID)
+	return Spring.GetGameFrame() < (leavesUntil[unitID] or 0)
 end
 
 return BuildSites

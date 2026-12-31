@@ -147,11 +147,16 @@ end
 
 ---@param unitID UnitID
 ---@param candidates UnitID[]
+---@param mayGo fun(unitID: UnitID, x: number, z: number): boolean
 ---@return UnitID?
-local function findNearestAtWork(unitID, candidates)
+local function findNearestAtWork(unitID, candidates, mayGo)
 	local x, _, z = Spring.GetUnitPosition(unitID)
 	local atWork = table.filterArray(candidates, function(candidateID)
-		return candidateID ~= unitID and Spring.GetUnitIsBuilding(candidateID) ~= nil
+		if candidateID == unitID or not Spring.GetUnitIsBuilding(candidateID) then
+			return false
+		end
+		local candidateX, _, candidateZ = Spring.GetUnitPosition(candidateID)
+		return mayGo(unitID, candidateX, candidateZ)
 	end)
 	local nearestID, distance = Troops.GetNearest(atWork, x, z)
 	return nearestID and distance <= HELP_RADIUS and nearestID or nil
@@ -160,8 +165,9 @@ end
 ---Has builders without orders help the nearest factory at work, or else the nearest builder. For unsynced code, as the
 ---team, about once a second.
 ---@param isStandingBy fun(unitID: UnitID): boolean
+---@param mayGo fun(unitID: UnitID, x: number, z: number): boolean
 ---@param frame integer
-function IdleUnits:employBuilders(isStandingBy, frame)
+function IdleUnits:employBuilders(isStandingBy, mayGo, frame)
 	local since = {}
 	local builderIDs = Spring.GetTeamUnitsByDefs(self.teamID, builderDefIDs)
 	local factoryIDs ---@type UnitID[]?
@@ -174,7 +180,8 @@ function IdleUnits:employBuilders(isStandingBy, frame)
 					or table.filterArray(Spring.GetTeamUnits(self.teamID), function(otherID)
 						return UnitDefs[Spring.GetUnitDefID(otherID)].isFactory
 					end)
-				local targetID = findNearestAtWork(unitID, factoryIDs) or findNearestAtWork(unitID, builderIDs)
+				local targetID = findNearestAtWork(unitID, factoryIDs, mayGo)
+					or findNearestAtWork(unitID, builderIDs, mayGo)
 				if targetID then
 					self:send({ unitID }, CMD.GUARD, { targetID })
 					since[unitID] = frame -- an order takes a moment to show up in the queue
@@ -271,8 +278,9 @@ end
 
 ---@private
 ---@param unitIDs UnitID[]
+---@param mayGo fun(unitID: UnitID, x: number, z: number): boolean
 ---@param frame integer
-function IdleUnits:answerHits(unitIDs, frame)
+function IdleUnits:answerHits(unitIDs, mayGo, frame)
 	self:forgetHits(frame)
 	for _, unitID in ipairs(unitIDs) do
 		local unit = self.armed[unitID]
@@ -289,6 +297,7 @@ function IdleUnits:answerHits(unitIDs, frame)
 				and isNear(unit.x, unit.z, hit.x, hit.z, ANSWER_RADIUS)
 				and isNear(unit.x, unit.z, hit.enemyX, hit.enemyZ, ANSWER_RADIUS)
 				and not isToldToHold(unitID)
+				and mayGo(unitID, hit.enemyX, hit.enemyZ)
 		end)
 		local enemyIDs = Troops.GetEnemies(self.teamID, hit.enemyX, hit.enemyZ, STRENGTH_RADIUS)
 		if able[1] and getMetal(enemyIDs) <= MAX_ODDS * getMetal(able) then
@@ -342,11 +351,12 @@ end
 ---Has armed units without orders fight those who attack near them, and go back. For unsynced code, as the team, about
 ---once a second.
 ---@param isStandingBy fun(unitID: UnitID): boolean
+---@param mayGo fun(unitID: UnitID, x: number, z: number): boolean
 ---@param frame integer
 ---@param tell fun(unitID: UnitID) called once for each unit that has nothing to do
-function IdleUnits:employArmed(isStandingBy, frame, tell)
+function IdleUnits:employArmed(isStandingBy, mayGo, frame, tell)
 	local unitIDs = self:findArmed(isStandingBy, frame)
-	self:answerHits(unitIDs, frame)
+	self:answerHits(unitIDs, mayGo, frame)
 	self:tellIdle(unitIDs, frame, tell)
 end
 
