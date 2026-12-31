@@ -533,7 +533,7 @@ class WaitForUpdate(Params):
     gives. Later ones have `changes`: what differs from the update before, with the new number of each type of unit that
     changed. `expense` is only given when it is less than `pull`. `events` in one area are merged, with the place and
     time of the first. An update has a `seat` when your team has changed. Unless your `instructions` say
-    otherwise, call this whenever you have nothing left to do, until a game_over event. If it times out, `problem` says why you cannot play, if you cannot.
+    otherwise, call this whenever you have nothing left to do. After a game_over event, do what `next_step` says. If it times out, `problem` says why you cannot play, if you cannot.
 
     An under_attack or unit_destroyed event names the `attackers` that you can identify. A factory_blocked event means
     that `blocked_by`, a new unit, cannot leave the factory: move it, or reclaim the building in its way.

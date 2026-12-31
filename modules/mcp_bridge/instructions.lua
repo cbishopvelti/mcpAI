@@ -27,6 +27,7 @@ Take few steps: make calls that do not need each other side by side, and give al
 Leave what must happen fast or again and again to set_group: a group follows its standing orders without you.
 For what no standing order does, run a script for a group: see list_scripts, or write one with run_script.
 Whenever you have nothing left to do, wait for the next update. Keep going until a game_over event.
+Then say how the match went, and wait for the next match with wait_for_update.
 Before the match starts, wait for it with wait_for_update.]],
 }
 

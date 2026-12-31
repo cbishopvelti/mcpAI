@@ -9,6 +9,7 @@ import asyncio
 import json
 import logging
 import secrets
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -81,6 +82,7 @@ class Inbox:
         self.seat: Seat | None = None
         self.no_seat_reason = "The game has not said which team is yours yet."
         self.lobby: dict[str, Any] | None = None
+        self.over_since: float | None = None  # since the last match ended for the team, until it has one in another
         self._told_seat: Seat | None = None
         self._told_pick: dict[str, Any] | None = None
         self._told_place: tuple[Any, ...] | None = None
@@ -91,6 +93,7 @@ class Inbox:
     def clear(self) -> None:
         """Forget everything, as if the LLM had just come."""
         self.seat = self.lobby = self._told_seat = self._told_pick = self._told_place = self._update = self._known_summary = None
+        self.over_since = None
         self._filled.clear()
 
     def set_seat(self, seat: Seat | None, reason: str = "", lobby: dict[str, Any] | None = None) -> None:
@@ -100,13 +103,19 @@ class Inbox:
         if seat is not None:
             self._told_pick = None
         if seat != self.seat:
+            if seat is not None:
+                self.over_since = None
             self.seat = seat
             self._update = None
             self._known_summary = None
         self._note_filled()
 
     def add_update(self, message: dict[str, Any]) -> None:
+        if self.over_since is not None:
+            return  # the player still looks at a match that is over, which is no reason to wake the LLM
         events = list(message.get("events") or [])
+        if any(event.get("event") == "game_over" for event in events):
+            self.over_since = time.monotonic()
         dropped = message.get("dropped_events") or 0
         reason = message.get("reason", "schedule")
         if self._update is not None:

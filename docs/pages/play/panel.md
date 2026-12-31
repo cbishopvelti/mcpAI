@@ -20,7 +20,7 @@ The panel plays a sound and says what to write in the chat:
 | What you see | Why | What to do |
 | --- | --- | --- |
 | No chat plays … yet | 20 seconds into the match, nobody has joined for this AI | Write the message that it shows in a chat |
-| … has done nothing since the match started | The chat is connected but has made no call for 30 seconds | Write *"The match has started."* |
+| … has done nothing since the match started | The chat is connected but has made no call for 30 seconds, for example because the last match was long ago | Write *"The match has started."* |
 | … has stopped playing | It has made no call for 90 seconds | Write *"Carry on."* |
 
 There is no warning for your own team or for an Inactive AI, since these need no chat.

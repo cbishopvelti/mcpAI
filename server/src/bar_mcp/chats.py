@@ -38,6 +38,8 @@ CODE_IDLE_SECONDS = 6 * 60 * 60.0
 # With several chats, or in the lobby where another may be about to join. Shorter, because Claude Desktop may hold back
 # the calls of other chats meanwhile. Not too short, because each wait that ends without news costs the LLM a step.
 SHARED_WAIT_SECONDS = 30.0
+# After a match the chat is long, so a step costs more, and it has joined already.
+BETWEEN_MATCHES_WAIT_SECONDS = 60.0
 
 CHAT_INSTRUCTIONS = (
     """\
@@ -119,6 +121,8 @@ class ChatServer(BridgeServer):
     def _choose_wait(self, game: Game) -> float:
         if len(self._players) == 1 and game.inbox.seat is not None:
             return super()._choose_wait(game)
+        if len(self._players) == 1 and game.inbox.over_since is not None:
+            return BETWEEN_MATCHES_WAIT_SECONDS
         return SHARED_WAIT_SECONDS
 
     async def _list_tools(self, ctx: Any, params: types.PaginatedRequestParams | None) -> types.ListToolsResult:

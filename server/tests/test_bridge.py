@@ -12,6 +12,7 @@ from mcp.client import Client
 from mcp.types import Implementation
 
 from bar_mcp import game as game_module
+from bar_mcp import server as server_module
 from bar_mcp.game import Game, Inbox
 from bar_mcp.server import BridgeServer
 from bar_mcp.tools import METHODS
@@ -233,6 +234,7 @@ def test_updates_merge_while_the_llm_is_busy():
                 "events": [{"event": "unit_idle"}, {"event": "unit_finished"}, {"event": "game_over"}],
                 "dropped_events": 3,
                 "your_calls": {"steps": 1, "waits_without_news": 0, "calls": {"get_map": 1, "wait_for_update": 1}},
+                "next_step": server_module.GAME_OVER,
             }
             assert (await call(client, "wait_for_update", timeout_seconds=0.05))["timed_out"]
 
@@ -455,6 +457,41 @@ def test_reconnecting_to_the_same_match_keeps_the_seat():
             waiting = await call(client, "wait_for_update")
             assert waiting["events"] == [{"event": "unit_idle"}]
             assert "seat" not in waiting
+
+    asyncio.run(scenario())
+
+
+def test_the_llm_waits_for_the_next_match_but_not_for_ever(monkeypatch):
+    async def scenario():
+        async with match() as (game, player, client):
+            assert "next_step" not in await call(client, "wait_for_update", timeout_seconds=0.05)
+            await player.send(update("game_over", reason="event"))
+            assert (await call(client, "wait_for_update"))["next_step"] == server_module.GAME_OVER
+            await player.send(update("unit_idle", reason="event"))
+            result = await call(client, "wait_for_update", timeout_seconds=0.1)
+            assert result == {"timed_out": True, "next_step": server_module.NO_NEXT_MATCH_YET}
+
+            await player.leave()
+            game.game_id = "lobby"
+            lobby = await game.join()
+            await lobby.send(in_lobby("Picked.", team=2))
+            seen = await call(client, "wait_for_update")
+            while "lobby" not in seen["seat"]:
+                seen = await call(client, "wait_for_update")
+            with monkeypatch.context() as patch:
+                patch.setattr(server_module, "NEXT_MATCH_SECONDS", 0)
+                result = await call(client, "wait_for_update", timeout_seconds=0.05)
+                assert result["next_step"] == server_module.NO_NEXT_MATCH
+            result = await call(client, "wait_for_update", timeout_seconds=0.05)
+            assert result["next_step"] == server_module.NO_NEXT_MATCH_YET
+
+            await lobby.leave()
+            game.game_id = "match 2"
+            player = await game.join(team_id=1)
+            assert (await call(client, "wait_for_update"))["seat"] == told(1)
+            await player.send(update("game_start", reason="event"))
+            assert "match has started" in (await call(client, "wait_for_update"))["tell_user"]
+            assert "next_step" not in await call(client, "wait_for_update", timeout_seconds=0.05)
 
     asyncio.run(scenario())
 

@@ -8,7 +8,8 @@ So two things count: how many steps the AI takes, and how long its chat is.
 
 ## What you can do
 
-- **Use a new chat for each match.** Everything in the chat is read again with each step.
+- **Use a new chat for each match.** Everything in the chat is read again with each step. After a match
+  the old chat looks for the next one about once a minute, for up to 15 minutes. Stop it if you are done with it.
 - **Turn off other connectors in that chat.** Their descriptions are read again too. In one of these matches, what the
   client itself put before the chat was more than half of all tokens, and the tools of the game were a small part of that.
 - **Play shorter matches**, on a small map or with an earlier end.
