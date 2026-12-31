@@ -20,6 +20,7 @@ local CONFIRM_SECONDS = 3 -- an order takes a moment to travel to the simulation
 ---@field x number
 ---@field z number
 ---@field facing integer
+---@field builderID UnitID? whose queue it is in
 
 -- both in GG because every file that includes this one gets its own copy
 ---@type table<UnitID, { site: McpBuildSite, expires: integer }[]>
@@ -37,12 +38,14 @@ local function addSites(unitID, sites)
 	for _, command in ipairs(not isStale and Spring.GetUnitCommands(unitID, -1) or {}) do
 		local params = command.params
 		if command.id < 0 and params[3] then
-			sites[#sites + 1] = { defID = -command.id, x = params[1], z = params[3], facing = params[4] or 0 }
+			sites[#sites + 1] =
+				{ defID = -command.id, x = params[1], z = params[3], facing = params[4] or 0, builderID = unitID }
 		end
 	end
 	for _, entry in ipairs(unconfirmed[unitID] or {}) do
 		if frame < entry.expires then
-			sites[#sites + 1] = entry.site
+			local site = entry.site
+			sites[#sites + 1] = { defID = site.defID, x = site.x, z = site.z, facing = site.facing, builderID = unitID }
 		end
 	end
 end

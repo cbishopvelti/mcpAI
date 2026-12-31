@@ -151,7 +151,9 @@ in place of the single `unit_id` and `name`, and `under_attack` has `hits` in pl
 
 {{ table modules/mcp_bridge/README.md # Updates, widget to server # `event` }}
 
-`attackers` lists the enemies that did it, as far as the team can tell. `unknown_attacker` says that there were others.
+`attackers` lists the enemies that did it, as far as the team can tell. `unknown_attacker` tells of others
+that are out of sight: `{"NE": 600}` means that shots came from the north-east, from at least 600 elmos away. That is how far the
+team sees that way, so it is no more than a player could tell.
 
 By default these send an update at once: `game_start`, `game_over`, `under_attack`, `commander_threatened`, `unit_idle`, `army_idle`, `unit_destroyed`,
 `factory_blocked`, `standing_order_ended`, `group_empty`, and all about scripts, missiles and nukes. Unarmed buildings have to

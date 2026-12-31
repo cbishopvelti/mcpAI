@@ -125,6 +125,14 @@ def test_attackers_are_grouped_by_type():
     ]
 
 
+def test_unknown_attackers_merge_by_direction():
+    def attack(unknown):
+        return event("under_attack", names=["armck"], count=1, unknown_attacker=unknown)
+
+    merged = merge_events([attack({"N": 300}), attack(True), attack({"N": 200, "E": 500})])
+    assert merged[0]["unknown_attacker"] == {"N": 300, "E": 500}
+
+
 def test_other_events_pass_through():
     events = [
         {"event": "game_over", "time": 9, "won": True},

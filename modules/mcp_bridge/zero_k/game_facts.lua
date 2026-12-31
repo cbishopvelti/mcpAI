@@ -97,6 +97,10 @@ function GameFacts.HasLava()
 	return false
 end
 
+function GameFacts.ReadAttacker(attackerID, _attackerDefID, attackerTeam)
+	return attackerID, attackerTeam
+end
+
 function GameFacts.GetCover(weaponDef)
 	return tonumber(weaponDef.customParams.nuke_coverage) or weaponDef.coverageRange
 end

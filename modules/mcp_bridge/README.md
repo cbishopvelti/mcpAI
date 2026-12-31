@@ -51,7 +51,10 @@ MCP client  <-- stdio -->  server  ---- TCP, 127.0.0.1 -->  widget (LuaUI)  <-->
 | `order_message.lua` | An order on its way from unsynced to synced code |
 | `game_speed.lua` | `set_game_speed`, which the widget runs itself |
 | `unit_kinds.lua` | Sorts unit types into kinds, and tells which need orders |
-| `build_places.lua` | Finds the nearest legal place for a building |
+| `build_places.lua` | Finds the nearest legal place for a building, or says why there is none |
+| `reach.lua` | Whether builders can get to where they are to build |
+| `lost_extractors.lua` | The extractors that a team lost and has not replaced |
+| `unseen_attackers.lua` | What a player can tell of an attacker out of sight |
 | `build_sites.lua` | Where buildings are queued, so that new ones do not cancel them |
 | `enemy_memory.lua` | The enemy buildings that a team saw and cannot see now |
 | `missiles.lua` | The units that build and keep missiles, and the anti-nukes that cover a place |
@@ -241,8 +244,10 @@ the same area merge until they are sent, and `count` says how many there were.
 | `enemy_nuke_result` | `result`, `x`, `z`, `destroyed`: only when the team saw where it ended |
 
 `attackers` lists up to 10 enemies that did it, each with `unit_id`, `name`, `x` and `z`, and is left out when there are
-none. It names only those that the team sees at that moment, or remembers as buildings; `unknown_attacker` is `true` when
-there were others.
+none. It names only those that the team sees at that moment, or remembers as buildings; one that is only on radar has
+the name `unknown`. `unknown_attacker` tells of the others what a player could: by direction (`N`, `NE`, `E` and so on), where the
+shots came from, the least distance in elmos, which is how far the team sees that way. Of several in one direction it has the
+longest. It is `true` when not even the direction is known.
 
 The server shortens updates for the LLM: see its [README](../../server/README.md#updates).
 
@@ -266,9 +271,9 @@ in their reach. For the player's own team the game's widget does that, unless th
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `get_summary` | | `frame`, `time`, `paused`, `speed`, `started`, `over`, `team_id`, `faction`, `metal` and `energy` (each `current`, `storage`, `income`, `expense`, `pull`), `own_units` (`{name: count}`), `under_construction` (count), `idle_builders` and `idle_factories` (unit ID lists), `visible_enemies` (`{name: count}`, with radar contacts under `unknown`), `remembered_enemies` (`{name: count}`, buildings seen earlier and not visible now), `enemy_groups`, as [below](#enemy-groups), `wind`, `missiles` (`{name: count}` of those ready in the team's launchers and anti-nukes, absent without any) |
+| `get_summary` | | `frame`, `time`, `paused`, `speed`, `started`, `over`, `team_id`, `faction`, `metal` and `energy` (each `current`, `storage`, `income`, `expense`, `pull`), `own_units` (`{name: count}`), `under_construction` (count), `idle_builders` and `idle_factories` (unit ID lists), `visible_enemies` (`{name: count}`, with radar contacts under `unknown`), `remembered_enemies` (`{name: count}`, buildings seen earlier and not visible now), `enemy_groups`, as [below](#enemy-groups), `lost_extractors` (`[x, z]` pairs under `free` and `enemy`, by who has the place now: the latest 20 finished extractors that the team lost and did not give up itself, without those it has again or a builder has queued), `wind`, `missiles` (`{name: count}` of those ready in the team's launchers and anti-nukes, absent without any) |
 | `get_guide` | | `win_condition` of this match, `guide` (text), `siege_ranges` (the team's own) and `enemy_defence_ranges` (each `{name: range}`, absent while the faction is unknown) |
-| `get_map` | | `name`, `width`, `height`, `min_ground`, `max_ground`, `water` (boolean), `wind_min`, `wind_max`, `tidal`, `start_position` (`x`, `z`), `metal_map` (true where metal is everywhere, and `metal_spots` is empty), `metal_spots` and `geo_spots` (each `[x, z]` pairs under `free`, `own`, `ally` or `enemy`, by who holds the spot; an empty one is absent) |
+| `get_map` | | `name`, `width`, `height`, `min_ground`, `max_ground`, `water` (boolean), `wind_min`, `wind_max`, `tidal`, `start_position` (`x`, `z`), `metal_map` (true where metal is everywhere, and `metal_spots` is empty), `metal_spots` and `geo_spots` (each `[x, z]` pairs under `free`, `own`, `ally` or `enemy`, by who holds the spot, a remembered enemy building included; an empty one is absent), `reach`, as [below](#reach) |
 | `get_overview` | | `cell` (elmos), `terrain` and `enemies`, as [below](#the-overview) |
 | `get_path` | `unit_id` (own), `x`, `z` | `reachable`, `length` (elmos), `seconds` at full speed, `waypoints` (up to 6 `[x, z]`, the last where the path ends, which is short of `x`, `z` when that is not reachable), `guns` (`{name: count}` of the known enemy buildings whose range the path enters). Only `reachable` when no path was found. Aircraft fly straight, and get no `guns` |
 | `compare_strength` | `x`, `z`, `radius` (default 1000, max 5000), `group` or `unit_ids` (without both: all armed mobile units of the team, without builders) | `yours` and `enemy` (each `units` as `{name: count}`, `metal`, `range`, the longest), `advantage`, `in_sight` (whether the team sees the place now), as [below](#comparing-strength) |
@@ -277,10 +282,24 @@ in their reach. For the player's own team the game's widget does that, unless th
 | `get_unit` | `unit_id` | A row of `units` plus `title`, `max_health`, `orders` (`command`, target or position), `build_options` (names), `fire_state`, `move_state`, `repeat`, `missiles`, as far as the team may see |
 | `get_unit_type` | `name` | `name`, `title`, `description`, `metal_cost`, `energy_cost`, `build_time`, `health`, `speed`, `sight`, `radar`, `build_power`, `build_range`, `metal_make`, `energy_make`, `max_range`, `dps` (without D-guns and paralyzers), `targets_air` (boolean), `missile` (`metal_cost`, `energy_cost`, `seconds`, `limit`, `launch_with`, `anti_nuke_range`), `kind`, `tech_level`, `footprint` (`x`, `z`), `build_options` |
 | `list_build_options` | `unit_id` | `options`: `name`, `title`, `kind`, `metal_cost`, `energy_cost`, `tech_level` |
-| `find_build_position` | `name`, `x`, `z`, `radius` (default 600, max 2000), `facing` (0 to 3, default 0) | `x`, `z`, `facing` of the nearest legal position that overlaps no building your builders have queued. Extractors go to the nearest free spot |
+| `find_build_position` | `name`, `x`, `z`, `radius` (default 600, max 2000), `facing` (0 to 3, default 0) | `x`, `z`, `facing` of the nearest legal position that overlaps no building your builders have queued. Extractors go to the nearest free spot. The error says why there is none: for the 3 nearest spots, who has them queued, what stands there, or that the builders cannot get there |
 | `list_groups` | `group` | `groups`, as [below](#groups-and-standing-orders); only the named one, with unit IDs, when `group` is given |
 | `list_scripts` | `name` | With `name`: the `name`, `description` and `code` of that script. Without: `library`: `name`, `description`, `record` (`matches`, `won`, `lost`, `failed_runs`, `metal_destroyed`, `metal_lost`), missing if never used. `may_write` (boolean). `running`: `group`, `script`, `units` (how many it may command now), `seconds` since its start, `slowest_ms` in one frame, and `problem`, why its last failed order failed |
 | `list_features` | `x`, `z`, `radius`, `detail` (`areas`, `features`; default `areas`), `limit` (of areas or features; default 50, max 500) | `areas`: `x`, `z` and `radius` of a circle around the features, `count`, `metal`, `energy`, `wrecks` (`{name: count}` of the units that can be resurrected). Or `features`: `feature_id`, `name`, `x`, `z`, `metal`, `energy`, `resurrectable` (unit name). `total` (features), `truncated` |
+
+#### Reach
+
+`reach` in `get_map` lists the types of builders that cannot get to every free or enemy spot, so that nobody sends a bot to an
+island. It has the types that the team owns, and those from factories that it owns or can build now. Each row has the `builders`
+that miss the same spots, and either these, as `cannot_reach`, or the spots that they do get to, as `reaches_only`, whichever is
+shorter. The types that the team does not have yet are taken to start from their factory, or from the builder that would build it if it
+stands on land; `unknown` is `true` for those that get nowhere from there, such as ships. `reach` is absent when all get everywhere, and in Zero-K without the mod option `luapathrequest`.
+
+The engine's path finder decides: a path that ends further from the spot than the builder can build does not lead there. Between
+spots that bots reached and those they did not there was a wide gap on the maps tried: at most 40 elmos off, or at least 496.
+A `build` order goes to the nearest place that at least one of its builders reaches, and fails when there is none. The standing
+orders `claim_metal` and `rebuild` leave a builder out where it cannot go. A builder that is carried elsewhere counts from where
+it is at that moment.
 
 #### The strategy guide
 
@@ -301,7 +320,7 @@ estimates without a source.
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `give_orders` | `orders`, a list of up to 100 | `results`, one per order in the same sequence: `ok`, `units` (count), `error`, `skipped`, the IDs that are dead or not the team's, `retreating`, how many of a `group` were left out, and `places` of a `build` order, the `[x, z]` of each building. `returns_to` names the groups whose script or standing order has the units back [after the order](#groups-and-standing-orders), and `taken_from` those that do not, because `patrol` and `guard` never end |
+| `give_orders` | `orders`, a list of up to 100 | `results`, one per order in the same sequence: `ok`, `units` (count), `error`, `skipped`, the IDs that are dead or not the team's, `retreating`, how many of a `group` were left out, `places` of a `build` order, the `[x, z]` of each building, and `cannot_reach`, the builders that were left out of it because they have no way there. `returns_to` names the groups whose script or standing order has the units back [after the order](#groups-and-standing-orders), and `taken_from` those that do not, because `patrol` and `guard` never end |
 | `plan_opening` | `steps`, a list of up to 20: `name`, `count`, `dx`, `dz` (elmos from the builder, default 0), `then_produce` | `steps` (count). Refused after the first minute. See [below](#the-planned-opening) |
 | `set_group` | `group`, `add`, `remove`, `join_from`, `join_kind`, `retreat`, `attack_when_gathered`, `defend`, `scout`, `avoid_guns`, `balance_economy`, `rebuild`, `claim_metal`, `reclaim`, `cancel`, `disband` | The group, as [below](#groups-and-standing-orders), and `skipped` for the IDs in `add` that are dead or not the team's |
 | `run_script` | `group`, `name`, `code` (Lua, up to 16000 characters; without it, the script `name` of the library runs), `description`, `args` (an object) | `group`, `script`, `not_saved` (why, if the library could not keep it), `state` (`running` or `ended`), `problem`. An error, with the line, when the script fails before its first pause. See [below](#scripts) |
@@ -498,7 +517,7 @@ Each group in the results has:
 | `x`, `z`, `health` | The centre and the mean health of its units. `health` is 0 to 1, left out when it rounds to 1 |
 | `orders` | `{order: count}`, `none` included |
 | `join_from`, `join_kind` | Present when factories feed the group |
-| `standing_orders` | By kind, the fields it was given and how far it is: `retreating` (unit IDs), `gathered` and `on_the_way`, `defenders` and `fighting`, `buildings` (count) and `missing`, `under_way` with `open_spots`, `wrecks_left` or `overdue` places, `guns` known and units `held`, `built` and `building`, and `waiting_for`, why nothing happens |
+| `standing_orders` | By kind, the fields it was given and how far it is: `retreating` (unit IDs), `gathered` and `on_the_way`, `defenders` and `fighting`, `buildings` (count) and `missing`, `under_way` with `open_spots` and `out_of_reach` (how many of those its builders cannot get to), `wrecks_left` or `overdue` places, `guns` known and units `held`, `built` and `building`, and `waiting_for`, why nothing happens |
 | `on_direct_orders` | How many units a direct order keeps from all this, or their IDs when `list_groups` names the group |
 
 `script` is `true` while a script commands the group.

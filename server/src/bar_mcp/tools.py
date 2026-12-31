@@ -86,7 +86,8 @@ class GetSummary(Params):
     `metal` and `energy` have `income`, `expense` and `pull` per second; `pull` over `income` with little in
     `current` means construction is stalling. `enemy_groups` has the 8 strongest armies in sight or on radar: `units`,
     `metal`, what those you know cost, and `heading` and `speed` (elmos per second) of one that moves. `unknown` is a
-    moving dot on radar.
+    moving dot on radar. `lost_extractors` has the `[x, z]` of extractors that you lost and no builder is on its way to:
+    put those that are `free` up again, and drive the enemy from the others first.
     """
 
 
@@ -97,7 +98,10 @@ class GetGuide(Params):
 class GetMap(Params):
     """The map: size in elmos, terrain, wind, your start position, and where metal spots and geothermal vents are.
 
-    Metal spots limit your economy. Spots are `[x, z]`, grouped by who holds them.
+    Metal spots limit your economy. Spots are `[x, z]`, grouped by who holds them. `reach` lists the types of `builders`, yours
+    and those you could make next, that do not get to all spots that are not yours: they `cannot_reach` these, or
+    `reaches_only` has the few that they get to. `unknown` is for types you do not have yet and it cannot tell. All others,
+    such as aircraft, get to every spot.
     """
 
 
@@ -282,7 +286,8 @@ class GiveOrders(ActingParams):
     - unload: `x`, `z`, optional `radius` (default 100)
     - build: `name`, `x`, `z`, optional `count`, `radius` (default 600) and `facing`. For builders. Each building goes to
       the nearest legal place within `radius` of `x`, `z`, clear of all that is queued, and an extractor to the nearest
-      free spot, so roughly the right position is enough. All `unit_ids` build it together.
+      free spot, so roughly the right position is enough. All `unit_ids` build it together, without those listed in
+      `cannot_reach`, which have no way there.
       Give a factory `then_produce`, such as `[{"name": "armck", "count": 2}]`: it starts on that the moment it is
       finished. Without it, it stands idle until you have heard of it and answered.
     - produce: `name`, optional `count`. For factories; added to the end of the queue. `first: true` puts it right
@@ -612,7 +617,9 @@ class WaitForUpdate(Params):
     `distance`, or that it is losing health below half. Move it to your defences at once, or bring help.
     unit_idle and army_idle name units that have carried out all their orders. Until yours come, builders help others and
     armed units answer attacks near them.
-    An under_attack or unit_destroyed event names the `attackers` that you can identify. A factory_blocked event means
+    An under_attack or unit_destroyed event names the `attackers` that you can identify. `unknown_attacker`
+    has where the shots of others came from, such as `{"NE": 600}`: from the north-east, and from at least 600 elmos away,
+    since you see no enemy nearer. Scout there, or answer with what has a longer range. A factory_blocked event means
     that `blocked_by`, a new unit, cannot leave the factory: move it, or reclaim the building in its way.
     missile_ready, missile_launched and missile_result are about your own nukes and other missiles. A result is `landed`,
     with what you saw it destroy, or `intercepted`: an anti-nuke covers that target, so do not just send another.

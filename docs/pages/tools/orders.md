@@ -43,6 +43,10 @@ One tool gives every command to units, with up to 100 orders in a call.
     }
     ```
 
+When a building has no place, the error says why, so that the AI need not guess:
+
+    Found no place for armmex within 100 elmos of 2032, 1072: metal spot 2032, 1072: armck 9823 has it queued
+
 ??? example "A factory that keeps producing"
 
     ```json

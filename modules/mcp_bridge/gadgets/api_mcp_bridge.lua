@@ -123,6 +123,7 @@ local FirstProduction = require("modules/mcp_bridge/first_production")
 local Flights = require("modules/mcp_bridge/missile_flights")
 local GameFacts = require("modules/mcp_bridge/game_facts")
 local Groups = require("modules/mcp_bridge/groups")
+local LostExtractors = require("modules/mcp_bridge/lost_extractors")
 local Opening = require("modules/mcp_bridge/opening")
 local Orders = require("modules/mcp_bridge/orders")
 local PlannedOpening = require("modules/mcp_bridge/planned_opening")
@@ -131,10 +132,12 @@ local Scripts = require("modules/mcp_bridge/scripts/runner")
 local Snapshot = require("modules/mcp_bridge/snapshot")
 local Strength = require("modules/mcp_bridge/strength")
 local UnitKinds = require("modules/mcp_bridge/unit_kinds")
+local UnseenAttackers = require("modules/mcp_bridge/unseen_attackers")
 local Updates = require("modules/mcp_bridge/updates")
 
 local GAME_SPEED = Game.gameSpeed
 local GAIA_TEAM_ID = Spring.GetGaiaTeamID()
+local UNKNOWN_UNIT = "unknown" -- for one on radar, as in queries.lua
 local RESOURCES = { "metal", "energy" }
 
 -- An enemy that comes back into sight sooner than this is not news.
@@ -185,6 +188,7 @@ local EVENT_CALLINS = {
 ---@field turretOrders table<UnitID, integer> frame at which each construction turret was last told to look for work
 ---@field idleUnits McpIdleUnits
 ---@field groups McpGroups
+---@field lostExtractors McpLostExtractors
 ---@field scripts McpScripts
 ---@field awaitsStart boolean
 ---@field plan McpPlannedStep[]? the opening that the game has yet to give
@@ -227,13 +231,15 @@ end
 ---@param teamID TeamID
 ---@param groups McpGroups
 ---@param enemyGroups McpEnemyGroups
+---@param lostExtractors McpLostExtractors
 ---@return table
-local function getSummary(teamID, groups, enemyGroups)
+local function getSummary(teamID, groups, enemyGroups, lostExtractors)
 	local summary = Queries.get_summary(teamID, {}) --[[@as table]]
 	summary.idle_builders = table.filterArray(summary.idle_builders, function(unitID)
 		return not groups:isStandingBy(unitID)
 	end)
 	summary.enemy_groups = enemyGroups:describe()
+	summary.lost_extractors = lostExtractors:describe()
 	return summary
 end
 
@@ -286,6 +292,7 @@ local function newView(seat)
 	end
 	local groups = earlier.groups or Groups.new(teamID)
 	local enemyGroups = EnemyGroups.new(teamID)
+	local lostExtractors = earlier.lostExtractors or LostExtractors.new(teamID, kept and kept.lostExtractors)
 	local function record(event)
 		local frame = Spring.GetGameFrame() -- it returns a second value, which `record` must not get
 		updates:record(event, frame)
@@ -308,7 +315,7 @@ local function newView(seat)
 	scripts:connect(record)
 	updates = Updates.new({
 		getSummary = function()
-			return getSummary(teamID, groups, enemyGroups)
+			return getSummary(teamID, groups, enemyGroups, lostExtractors)
 		end,
 		isIdle = function(unitID)
 			return isIdle(unitID) and not groups:isStandingBy(unitID)
@@ -353,6 +360,7 @@ local function newView(seat)
 		turretOrders = {},
 		idleUnits = IdleUnits.new(teamID),
 		groups = groups,
+		lostExtractors = lostExtractors,
 		scripts = scripts,
 		awaitsStart = frame <= 0,
 		wasIdle = {},
@@ -378,6 +386,7 @@ local function keep(view)
 			groups = view.groups:export(),
 			productions = FirstProduction.Export(teamID),
 			memories = EnemyMemory.Export(teamID),
+			lostExtractors = view.lostExtractors:export(),
 			settings = view.updates:getSettings(),
 			scripts = scripts,
 		}),
@@ -435,7 +444,8 @@ for _, source in ipairs({ Queries, Orders }) do
 end
 
 function methods.get_summary(teamID)
-	return getSummary(teamID, views[teamID].groups, views[teamID].enemyGroups)
+	local view = views[teamID]
+	return getSummary(teamID, view.groups, view.enemyGroups, view.lostExtractors)
 end
 
 function methods.compare_strength(teamID, params)
@@ -568,29 +578,35 @@ local function recordUnitAs(view, name, unitID)
 	CallAsTeam(view.access, recordUnit, view, name, unitID)
 end
 
----What the team knows of an enemy that hits it: it sees the enemy, or remembers the building.
+---What the team knows of an enemy that hits it: it sees the enemy, has it on radar, or remembers the building. Of any other,
+---it can tell where the shots come from.
 ---@param view McpTeamView
+---@param unitID UnitID
 ---@param attackerID UnitID
----@return table attacker empty for one that the team does not know
-local function describeAttacker(view, attackerID)
+---@param sector integer?
+---@return table attacker without a `unit_id` for one that the team does not know
+local function describeAttacker(view, unitID, attackerID, sector)
 	local unitDefID = Spring.GetUnitDefID(attackerID)
 	local x, _, z = Spring.GetUnitPosition(attackerID)
 	if not unitDefID or not x then
 		local memory = EnemyMemory.Get(view.seat.teamID, attackerID)
-		if not memory then
-			return {}
+		if memory then
+			unitDefID, x, z = memory.defID, memory.x, memory.z
+		elseif not x then
+			return sector and UnseenAttackers.Describe(unitID, sector, view.allyTeamID) or {}
 		end
-		unitDefID, x, z = memory.defID, memory.x, memory.z
 	end
-	return { unit_id = attackerID, name = UnitDefs[unitDefID].name, x = math.floor(x), z = math.floor(z) }
+	local attackerName = unitDefID and UnitDefs[unitDefID].name or UNKNOWN_UNIT
+	return { unit_id = attackerID, name = attackerName, x = math.floor(x), z = math.floor(z) }
 end
 
 ---@param view McpTeamView
 ---@param name string
 ---@param unitID UnitID
 ---@param attackerID UnitID?
-local function recordHit(view, name, unitID, attackerID)
-	recordUnit(view, name, unitID, attackerID and describeAttacker(view, attackerID))
+---@param sector integer? where from, for an attacker that the team does not know
+local function recordHit(view, name, unitID, attackerID, sector)
+	recordUnit(view, name, unitID, attackerID and describeAttacker(view, unitID, attackerID, sector))
 end
 
 -- The engine leaves out many idle units, such as finished factories and new builders.
@@ -720,7 +736,12 @@ end
 ---@param attackerTeam TeamID?
 local function recordHitAs(view, name, unitID, attackerID, attackerTeam)
 	local isByEnemy = attackerID and attackerTeam and isEnemy(view, attackerTeam)
-	CallAsTeam(view.access, recordHit, view, name, unitID, isByEnemy and attackerID or nil)
+	if isByEnemy then
+		local sector = UnseenAttackers.GetSector(unitID, attackerID --[[@as UnitID]])
+		CallAsTeam(view.access, recordHit, view, name, unitID, attackerID, sector)
+	else
+		CallAsTeam(view.access, recordHit, view, name, unitID)
+	end
 end
 
 ---@param view McpTeamView
@@ -1010,6 +1031,7 @@ function gadget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, _, attack
 		if teamID == unitTeam then
 			if not PLANNED_DEATHS[weaponDefID] or (attackerTeam and isEnemy(view, attackerTeam)) then
 				recordHitAs(view, "unit_destroyed", unitID, attackerID, attackerTeam)
+				view.lostExtractors:onLoss(unitID, unitDefID)
 			end
 		elseif isEnemy(view, unitTeam) and Spring.IsUnitInLos(unitID, view.allyTeamID) then
 			recordUnitAs(view, "enemy_destroyed", unitID)
@@ -1024,8 +1046,9 @@ function gadget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, _, attack
 	end
 end
 
-function gadget:UnitDamaged(unitID, _, unitTeam, _, _, _, _, attackerID, _, attackerTeam)
+function gadget:UnitDamaged(unitID, _, unitTeam, _, _, _, ...)
 	if views[unitTeam] then
+		local attackerID, attackerTeam = GameFacts.ReadAttacker(...)
 		recordHitAs(views[unitTeam], "under_attack", unitID, attackerID, attackerTeam)
 		if attackerTeam and isEnemy(views[unitTeam], attackerTeam) then
 			local view = views[unitTeam]

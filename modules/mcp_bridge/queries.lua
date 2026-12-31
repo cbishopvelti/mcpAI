@@ -11,6 +11,7 @@ local guide = require("modules/mcp_bridge/guide")
 local missiles = require("modules/mcp_bridge/missiles")
 local orderNames = require("modules/mcp_bridge/order_names")
 local overview = require("modules/mcp_bridge/overview")
+local reach = require("modules/mcp_bridge/reach")
 local teams = require("modules/mcp_bridge/teams")
 local unitBlocking = require("common/unitBlocking")
 local unitKinds = require("modules/mcp_bridge/unit_kinds")
@@ -495,9 +496,12 @@ end
 ---@return table<string, integer[][]> positions by who holds them: free, own, ally or enemy
 local function describeSpots(teamID, spots, isMetal)
 	local byHolder = {}
+	local memories = spots[1] and enemyMemory.GetUnseen(teamID) or {}
 	for _, spot in ipairs(spots) do
 		local occupantID = buildPlaces.GetSpotOccupant(spot, isMetal)
-		local relation = occupantID and getRelation(teamID, spGetUnitTeam(occupantID)) or "free"
+		local relation = occupantID and getRelation(teamID, spGetUnitTeam(occupantID))
+			or buildPlaces.IsRemembered(memories, spot, isMetal) and "enemy"
+			or "free"
 		local holder = relation == "self" and "own" or relation
 		byHolder[holder] = byHolder[holder] or {}
 		table.insert(byHolder[holder], { toElmos(spot.x), toElmos(spot.z) })
@@ -517,6 +521,13 @@ function queries.get_map(teamID)
 	local _, _, minGround, maxGround = Spring.GetGroundExtremes()
 	local startX, _, startZ = Spring.GetTeamStartPosition(teamID)
 	local hasStart = startX and startX > 0 and startZ > 0
+	local metalSpots = describeSpots(teamID, spots.metal, true)
+	local geoSpots = describeSpots(teamID, spots.geo, false)
+	local claimable = {}
+	for _, byHolder in ipairs({ metalSpots, geoSpots }) do
+		table.append(claimable, byHolder.free or {})
+		table.append(claimable, byHolder.enemy or {})
+	end
 	local windMin, windMax = gameFacts.GetWind()
 	return {
 		name = Game.mapName,
@@ -530,8 +541,9 @@ function queries.get_map(teamID)
 		tidal = round(Game.tidal),
 		start_position = hasStart and { x = toElmos(startX), z = toElmos(startZ) } or nil,
 		metal_map = spots.isMetalMap or nil,
-		metal_spots = describeSpots(teamID, spots.metal, true),
-		geo_spots = describeSpots(teamID, spots.geo, false),
+		metal_spots = metalSpots,
+		geo_spots = geoSpots,
+		reach = reach.Describe(teamID, claimable),
 	}
 end
 

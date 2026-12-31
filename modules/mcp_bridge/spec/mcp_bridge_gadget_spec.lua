@@ -158,6 +158,9 @@ describe("MCP Bridge gadget", function()
 					IsExtractor = function(unitDef)
 						return unitDef.isMex == true
 					end,
+					ReadAttacker = function(_, attackerID, _, attackerTeam)
+						return attackerID, attackerTeam
+					end,
 					GetResource = function() end,
 				},
 				["modules/mcp_bridge/opening.lua"] = {
@@ -219,6 +222,16 @@ describe("MCP Bridge gadget", function()
 				["common/stateCommandIDs.lua"] = { [FIRE_STATE] = true },
 				["modules/mcp_bridge/order_names.lua"] = { GetCurrent = function() end },
 				["modules/mcp_bridge/build_sites.lua"] = {},
+				["modules/mcp_bridge/build_places.lua"] = {
+					GetSpotOccupant = function() end,
+					GetTeamBuildSites = function()
+						return {}
+					end,
+					FindClaim = function() end,
+					IsRemembered = function()
+						return false
+					end,
+				},
 				["modules/mcp_bridge/idle_units.lua"] = {
 					IsFree = function(unitID)
 						return idle[unitID] == true
@@ -334,7 +347,7 @@ describe("MCP Bridge gadget", function()
 				end,
 				GetUnitPosition = function(unitID)
 					local unit = units[unitID]
-					if not readAs or readAs == unit.team or unit.seenBy[readAs] then
+					if not readAs or readAs == unit.team or unit.seenBy[readAs] or unit.isOnRadar then
 						return 10.6, 0, 20.2
 					end
 				end,
@@ -418,8 +431,13 @@ describe("MCP Bridge gadget", function()
 				requests[id] = { clientID = 52, teamID = BLUE, id = id, method = method, params = {} }
 			end
 			gadget:Update()
-			local summary =
-				{ team_id = BLUE, readAs = BLUE, idle_builders = { 11 }, enemy_groups = { { metal = BLUE } } }
+			local summary = {
+				team_id = BLUE,
+				readAs = BLUE,
+				idle_builders = { 11 },
+				enemy_groups = { { metal = BLUE } },
+				lost_extractors = {},
+			}
 			assert.same({
 				clientID = 52,
 				message = { type = "response", id = 1, ok = true, result = summary },
@@ -857,11 +875,33 @@ describe("MCP Bridge gadget", function()
 			local unseen = hitBy(21, BLUE)
 			assert.is_nil(unseen.attackers)
 			assert.same({ { 12, 32 }, { 12, 21 } }, hits)
-			assert.is_true(unseen.unknown_attacker)
+			assert.same({ E = 50 }, unseen.unknown_attacker)
+			units[21].isOnRadar = true
+			assert.same({ { unit_id = 21, name = "unknown", x = 10, z = 20 } }, hitBy(21, BLUE).attackers)
 			units[21].seenBy = { [RED] = true }
 			assert.equal(21, hitBy(21, BLUE).attackers[1].unit_id)
 			assert.is_nil(hitBy(11, RED).attackers)
 			assert.is_nil(hitBy(nil, nil).unknown_attacker)
+		end)
+
+		it("lists an extractor that an enemy destroyed in the summary, also after loading a saved game", function()
+			local function getLost()
+				delivered = {}
+				requests = { { clientID = 51, teamID = RED, id = 1, method = "get_summary", params = {} } }
+				gadget:Update()
+				return delivered[1].message.result.lost_extractors
+			end
+			start(false)
+			env.UnitDefs[TURRET].isMex = true
+			units[14] = { team = RED, def = TURRET, seenBy = {} }
+			gadget:Update()
+			gadget:UnitDestroyed(14, TURRET, RED, nil, nil, nil, DEATHS.Reclaimed)
+			assert.same({}, getLost())
+			gadget:UnitDestroyed(14, TURRET, RED, 21, TANK, BLUE, 1)
+			assert.same({ free = { { 11, 20 } } }, getLost())
+			gadget:GameFrame(frame + 300)
+			start(false)
+			assert.same({ free = { { 11, 20 } } }, getLost())
 		end)
 
 		it("tells no loss where the team gave a unit up itself", function()

@@ -67,7 +67,14 @@ describe("MCP bridge groups", function()
 		return names
 	end
 
+	---@type table<integer, number> builders that get to nothing east of there
+	local cutOffFrom
+	local function canBuildAt(unitID, x)
+		return x < (cutOffFrom[unitID] or math.huge)
+	end
+
 	before_each(function()
+		cutOffFrom = {}
 		events, given, frame, isBlocked = {}, {}, 3000, false
 		units, remembered, returned = {}, {}, {}
 		spots = { isMetalMap = false, metal = {} }
@@ -145,6 +152,14 @@ describe("MCP bridge groups", function()
 					end,
 				},
 				["modules/mcp_bridge/build_sites.lua"] = { Remember = function() end },
+				["modules/mcp_bridge/reach.lua"] = {
+					CanBuildAt = canBuildAt,
+					Split = function(unitIDs, x, z)
+						return table.filterArray(unitIDs, function(unitID)
+							return canBuildAt(unitID, x, z)
+						end)
+					end,
+				},
 				["modules/mcp_bridge/unit_kinds.lua"] = {
 					GetKind = function(unitDefID)
 						return ({ "builder", "factory", "combat", "economy", "economy" })[unitDefID]
@@ -663,6 +678,17 @@ describe("MCP bridge groups", function()
 		end)
 	end)
 
+	it("rebuilds only with a builder that gets there", function()
+		addUnit(11, BUILDER, 900, 1000)
+		addUnit(12, BUILDER, 3000, 1000)
+		addUnit(41, MEX, 1000, 1000)
+		set({ group = "crew", add = { 11, 12 }, rebuild = { unit_ids = { 41 } } })
+		groups:onDestroyed(41, KILLED)
+		units[41] = nil
+		cutOffFrom[11] = 0
+		assert.same({ 12 }, tick()[1].unitIDs)
+	end)
+
 	describe("claim metal", function()
 		local function claim(params)
 			return groups:set({
@@ -692,6 +718,16 @@ describe("MCP bridge groups", function()
 			units[21] = nil
 			assert.same({ 12 }, tick()[1].unitIDs)
 			assert.is_true(groups:isStandingBy(11))
+		end)
+
+		it("leaves spots that a builder has no way to for the others, and says how many are left", function()
+			cutOffFrom[11] = 0
+			claim()
+			assert.same({ 12 }, tick()[1].unitIDs)
+			tick()
+			assert.is_false(groups:isStandingBy(11))
+			local order = groups:list({}).groups[1].standing_orders.claim_metal
+			assert.equal(2, order.out_of_reach)
 		end)
 
 		it("lets builders count as idle once no spot is left", function()
