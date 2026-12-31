@@ -107,6 +107,27 @@ def test_a_game_through_wait_for_update():
     asyncio.run(scenario())
 
 
+def modern(*extensions):
+    """What a client without a handshake sends along with each request."""
+    return {
+        "_meta": {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"},
+            "io.modelcontextprotocol/clientCapabilities": {"extensions": {name: {} for name in extensions}},
+        }
+    }
+
+
+def test_the_channel_asks_for_a_handshake():
+    async def scenario():
+        async with running("--channel") as server:
+            await server.send("server/discover", modern(), id=1)
+            assert (await server.receive())["error"]["code"] == -32601
+            await server.initialize()
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("port", ["", "0", "nope", "70000"])
 def test_a_bad_port_is_refused(port):
     async def scenario():
