@@ -17,6 +17,7 @@ from typing import Any
 from mcp import types
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.server.lowlevel import NotificationOptions, Server
+from mcp.server.runner import serve_loop
 from mcp.server.stdio import stdio_server
 from mcp.shared.message import SessionMessage
 from pydantic import ValidationError
@@ -282,7 +283,13 @@ async def run(server: BridgeServer) -> None:
         if server.channel:
             background.append(asyncio.create_task(server.push_updates(write_stream)))
         try:
-            await server.run(read_stream, write_stream, server.create_initialization_options())
+            options = server.create_initialization_options()
+            if server.channel:
+                # Claude Code takes no channel messages over the protocol without a handshake, so offer only the other.
+                async with server.lifespan(server) as state:
+                    await serve_loop(server, read_stream, write_stream, lifespan_state=state, init_options=options)
+            else:
+                await server.run(read_stream, write_stream, options)
         finally:
             for task in background:
                 task.cancel()

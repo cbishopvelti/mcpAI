@@ -90,7 +90,7 @@ SCOUT
 The enemy base need not mirror yours. Find it in the first minutes with a cheap fast unit, then look again by air{scout} every 2 minutes and before each attack. Assume that buildings you saw still stand when they are out of sight. If units die to something unseen, look for a long-range gun nearby.
 
 ATTACK
-Gather 10 or more, out of enemy range, and go in together; units sent one by one are wasted. Pull damaged units back to repair. After a failed attack, change the weapon or the place, not just the numbers.
+Gather 10 or more, out of enemy range, check `compare_strength`, and go in together, never one by one. Pull damaged units back to repair. After a failed attack, change the weapon or the place, not just the numbers.
 Never gather or build within range of a known gun; compare `enemy_defence_ranges`. High ground adds range to cannons.
 Against a fortified position:
 1. Go around it and kill extractors, constructors and reactors.

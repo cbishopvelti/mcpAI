@@ -66,6 +66,7 @@ MCP client  <-- stdio -->  server  ---- TCP, 127.0.0.1 -->  widget (LuaUI)  <-->
 | `areas.lua` | Gathers units and features into areas |
 | `enemy_groups.lua` | Follows the enemies in sight or on radar, for `enemy_groups` of `get_summary` |
 | `commander_watch.lua` | Notices enemies that come for a commander |
+| `strength.lua` | `compare_strength` |
 | `turrets.lua` | Keeps construction turrets at work |
 | `factory_exits.lua` | Finds factories with a unit that does not get out |
 | `updates.lua` | When an update is sent, and the events it carries |
@@ -270,6 +271,7 @@ in their reach. For the player's own team the game's widget does that, unless th
 | `get_map` | | `name`, `width`, `height`, `min_ground`, `max_ground`, `water` (boolean), `wind_min`, `wind_max`, `tidal`, `start_position` (`x`, `z`), `metal_map` (true where metal is everywhere, and `metal_spots` is empty), `metal_spots` and `geo_spots` (each `[x, z]` pairs under `free`, `own`, `ally` or `enemy`, by who holds the spot; an empty one is absent) |
 | `get_overview` | | `cell` (elmos), `terrain` and `enemies`, as [below](#the-overview) |
 | `get_path` | `unit_id` (own), `x`, `z` | `reachable`, `length` (elmos), `seconds` at full speed, `waypoints` (up to 6 `[x, z]`, the last where the path ends, which is short of `x`, `z` when that is not reachable), `guns` (`{name: count}` of the known enemy buildings whose range the path enters). Only `reachable` when no path was found. Aircraft fly straight, and get no `guns` |
+| `compare_strength` | `x`, `z`, `radius` (default 1000, max 5000), `group` or `unit_ids` (without both: all armed mobile units of the team, without builders) | `yours` and `enemy` (each `units` as `{name: count}`, `metal`, `range`, the longest), `advantage`, `in_sight` (whether the team sees the place now), as [below](#comparing-strength) |
 | `list_teams` | | `teams`: `team_id`, `ally_team_id`, `relation` (`self`, `ally`, `enemy`), `faction`, `is_ai`, `dead`, `name` |
 | `list_units` | `scope` (`own`, `ally`, `enemy`; default `own`), `kind` (`builder`, `factory`, `combat`, `building`, `economy`), `name`, `x`, `z`, `radius`, `detail` (`areas`, `ids`, `units`; default `areas`), `limit` (of areas or units; default 100, max 500) | `areas` or `units`, as [below](#lists-of-units); `total` (units), `truncated` |
 | `get_unit` | `unit_id` | A row of `units` plus `title`, `max_health`, `orders` (`command`, target or position), `build_options` (names), `fire_state`, `move_state`, `repeat`, `missiles`, as far as the team may see |
@@ -373,6 +375,21 @@ up to 8 groups with the most metal first. It is brought up to date once a second
 | `units` | `{name: count}`. `unknown` counts dots on radar, and only those that move, because one that stands may be a building |
 | `metal` | What the known ones cost together, as a measure of strength |
 | `heading`, `speed` | `N`, `NE`, `E` and so on, and elmos per second, over the last 5 to 10 seconds. Left out for a group that stands, or has just come into sight |
+
+### Comparing strength
+
+The enemy side has the armed enemies within `radius` of the place that the team sees or has on radar, the buildings there that
+it remembers, and those further away whose guns reach the place. A moving dot on radar counts as the average of the known
+enemies there, or of the team's own units when none is known.
+
+`advantage` is the team's power divided by the enemy's, up to 100, and absent when no known enemy there can hurt the units. The power
+of a side is its health times its damage per second against the other side, since twice as many units last twice as long and do twice
+the damage meanwhile. The ratio of the ranges, at most 2, comes on top: to the third power, or to the first when
+the side with the longer range is mostly turrets.
+
+That rule was fitted to fights in the engine between units of one type on each side, most of them early ones, in both games. In
+those, whoever had an advantage of 1.5 or more won. It knows nothing of terrain, area damage, D-guns, shields, repair or how well units
+are steered.
 
 ### Commanders under threat
 

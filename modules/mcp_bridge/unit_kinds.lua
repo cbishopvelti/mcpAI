@@ -76,6 +76,29 @@ local function getDamagePerSecond(unitDef)
 	return total
 end
 
+---Like getDamagePerSecond, but apart for what each gun can hit.
+---@param unitDef UnitDef
+---@return number surface
+---@return number air
+local function getDamageByTarget(unitDef)
+	local armorDefault, armorVtol = Game.armorTypes.default, Game.armorTypes.vtol
+	local surface, air = 0.0, 0.0
+	for _, weapon in ipairs(unitDef.weapons) do
+		local weaponDef = WeaponDefs[weapon.weaponDef]
+		if isGun(weaponDef) and not weaponDef.paralyzer and not weaponDef.manualFire and not weaponDef.stockpile then
+			if not gameFacts.HitsOnlyAircraft(weapon.onlyTargets) then
+				local _, perSecond = weaponInfo.GetDamagePerSecond(weaponDef, weaponDef.damages[armorDefault] or 0)
+				surface = surface + perSecond
+			end
+			if gameFacts.HitsAircraft(weapon.onlyTargets) then
+				local _, perSecond = weaponInfo.GetDamagePerSecond(weaponDef, weaponDef.damages[armorVtol] or 0)
+				air = air + perSecond
+			end
+		end
+	end
+	return surface, air
+end
+
 ---@param unitDef UnitDef
 ---@return number range at which it hits anything but aircraft, 0 when it cannot; without weapons that must be stocked
 local function getSurfaceRange(unitDef)
@@ -94,6 +117,7 @@ return {
 	GetKind = getKind,
 	NeedsOrders = needsOrders,
 	GetDamagePerSecond = getDamagePerSecond,
+	GetDamageByTarget = getDamageByTarget,
 	IsGun = isGun,
 	GetSurfaceRange = getSurfaceRange,
 }

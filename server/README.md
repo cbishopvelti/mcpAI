@@ -179,6 +179,9 @@ claude --dangerously-load-development-channels server:beyond-all-reason
 
 Without that option, Claude Code drops the updates and reports no error. It ignores the option in `-p` mode.
 
+Claude Code takes no channel messages over MCP's 2026-07-28 revision, so with `--channel` the server offers only the
+earlier ones.
+
 A channel is not told when Claude finishes a turn, so the server sends the next update once Claude has made no tool
 call for 5 seconds.
 
