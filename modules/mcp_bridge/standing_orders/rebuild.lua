@@ -1,4 +1,5 @@
 local Construction = require("modules/mcp_bridge/standing_orders/construction")
+local Reach = require("modules/mcp_bridge/reach")
 local Troops = require("modules/mcp_bridge/standing_orders/troops")
 
 local MAX_SITES = 200
@@ -89,9 +90,10 @@ function Rebuild.tick(troops, order)
 			site.retryFrame = troops.frame + RETRY_FRAMES
 			site.waitingFor = "another try, because the builder gave up"
 		elseif not site.builderID and troops.frame >= site.retryFrame then
-			local builderID = Troops.GetNearest(Construction.GetFreeBuilders(troops, site.defID), site.x, site.z)
+			local builderIDs = Construction.GetFreeBuilders(troops, site.defID)
+			local builderID = Troops.GetNearest((Reach.Split(builderIDs, site.x, site.z)), site.x, site.z)
 			if not builderID then
-				site.waitingFor = "a free builder that can build it"
+				site.waitingFor = builderIDs[1] and "a builder that can get there" or "a free builder that can build it"
 			elseif Construction.IsDangerous(troops.teamID, site.x, site.z) then
 				site.waitingFor = "the enemies there to leave"
 			elseif isBlocked(site) then

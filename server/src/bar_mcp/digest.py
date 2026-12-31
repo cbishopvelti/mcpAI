@@ -114,8 +114,17 @@ def add_event(entry: dict[str, Any], event: dict[str, Any]) -> None:
         units[name] = units.get(name, 0) + count
     if attackers := event.get("attackers"):
         entry.setdefault("attackers", []).extend(attackers)
-    if event.get("unknown_attacker"):
-        entry["unknown_attacker"] = True
+    if unknown := event.get("unknown_attacker"):
+        entry["unknown_attacker"] = merge_unknown(entry.get("unknown_attacker"), unknown)
+
+
+def merge_unknown(before: Any, unknown: Any) -> Any:
+    """The least range by direction, the longest where there are several. True when no direction is known."""
+    ranges = dict(before) if isinstance(before, dict) else {}
+    if isinstance(unknown, dict):
+        for direction, least in unknown.items():
+            ranges[direction] = max(least, ranges.get(direction, 0))
+    return ranges or True
 
 
 def group_attackers(attackers: list[dict[str, Any]]) -> list[dict[str, Any]]:

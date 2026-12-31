@@ -1,5 +1,6 @@
 local Construction = require("modules/mcp_bridge/standing_orders/construction")
 local Queries = require("modules/mcp_bridge/queries")
+local Reach = require("modules/mcp_bridge/reach")
 local Troops = require("modules/mcp_bridge/standing_orders/troops")
 
 local AVOID_FRAMES = 60 * Game.gameSpeed
@@ -77,10 +78,16 @@ end
 ---@param openSpots McpSpot[] loses the spot that is claimed, and those that cannot be
 ---@param builderID UnitID
 ---@return boolean hasWork
+---@return integer outOfReach how many spots the builder does not get to
 local function claimNearest(troops, order, openSpots, builderID)
 	local unitX, _, unitZ = Spring.GetUnitPosition(builderID)
-	while openSpots[1] do
-		local spot = math.getClosestPosition(unitX, unitZ, openSpots) --[[@as McpSpot]]
+	local reached = table.filterArray(openSpots, function(spot)
+		return Reach.CanBuildAt(builderID, spot.x, spot.z)
+	end)
+	local outOfReach = #openSpots - #reached
+	while reached[1] do
+		local spot = math.getClosestPosition(unitX, unitZ, reached) --[[@as McpSpot]]
+		table.removeFirst(reached, spot)
 		table.removeFirst(openSpots, spot)
 		local position = Queries.find_build_position(troops.teamID, {
 			name = Troops.GetDefType(order.defID).name,
@@ -94,10 +101,10 @@ local function claimNearest(troops, order, openSpots, builderID)
 			order.claims[#order.claims + 1] = claim
 			Construction.Order(troops, claim, builderID)
 			troops.report("claim_metal", Troops.GetDefType(order.defID).name, position.x, position.z)
-			return true
+			return true, outOfReach
 		end
 	end
-	return false
+	return false, outOfReach
 end
 
 function ClaimMetal.tick(troops, order)
@@ -113,10 +120,12 @@ function ClaimMetal.tick(troops, order)
 		return
 	end
 	local openSpots = getOpenSpots(troops, order)
-	order.isDone = false
+	order.isDone, order.outOfReach = false, nil
 	for _, builderID in ipairs(builderIDs) do
-		if not claimNearest(troops, order, openSpots, builderID) then
+		local hasWork, outOfReach = claimNearest(troops, order, openSpots, builderID)
+		if not hasWork then
 			order.isDone = true
+			order.outOfReach = outOfReach > 0 and math.min(outOfReach, order.outOfReach or outOfReach) or nil
 		end
 	end
 end
@@ -136,6 +145,7 @@ function ClaimMetal.describe(troops, order)
 		radius = order.radius,
 		under_way = #order.claims,
 		open_spots = #getOpenSpots(troops, order),
+		out_of_reach = order.outOfReach,
 	}
 end
 

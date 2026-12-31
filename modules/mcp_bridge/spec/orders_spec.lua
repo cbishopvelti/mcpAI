@@ -44,12 +44,15 @@ describe("MCP bridge orders", function()
 	local directlyOrdered ---@type integer[]
 	local interrupted ---@type string[] groups
 	local missileState ---@type table
+	local isCutOff ---@type table<integer, boolean> builders without a way to where they are to build
+	local teamRules ---@type table<string, string>
 	local env ---@type table
 	local queue ---@type table[] what the simulation holds for every unit
 
 	before_each(function()
 		given, blocked, frame, queue, isBuilding = {}, false, 100, {}, false
 		directlyOrdered, interrupted, freeFrom = {}, {}, 0
+		isCutOff, teamRules = {}, {}
 		groups = {
 			getOrderable = function(_, name)
 				if name == "army" then
@@ -110,6 +113,16 @@ describe("MCP bridge orders", function()
 				[SILO] = { name = "armsilo", buildOptions = {} },
 			},
 			includes = {
+				["modules/mcp_bridge/reach.lua"] = {
+					Split = function(unitIDs)
+						return table.filterArray(unitIDs, function(unitID)
+							return not isCutOff[unitID]
+						end),
+							table.filterArray(unitIDs, function(unitID)
+								return isCutOff[unitID]
+							end)
+					end,
+				},
 				["modules/mcp_bridge/unit_kinds.lua"] = {
 					GetKind = function(unitDefID)
 						return unitDefID == BUILDER and "builder" or "building"
@@ -129,6 +142,9 @@ describe("MCP bridge orders", function()
 			},
 			UnitDefNames = { armsolar = { id = SOLAR }, armstump = { id = TANK }, armvp = { id = FACTORY } },
 			Spring = {
+				GetTeamRulesParams = function()
+					return teamRules
+				end,
 				GetGameFrame = function()
 					return frame
 				end,
@@ -238,6 +254,13 @@ describe("MCP bridge orders", function()
 			assert.is_nil(move({ 11 }))
 		end)
 
+		it("does not of a builder that goes on because it cannot reach the new place", function()
+			isCutOff[11] = true
+			local result = give({ unit_ids = { 11, 15 }, command = "build", name = "armsolar", x = 640, z = 640 })
+			assert.same({ 11 }, result.cannot_reach)
+			assert.is_nil(result.abandoned)
+		end)
+
 		it("does not when another builder goes on with it", function()
 			sites[15] = 30
 			assert.is_nil(move({ 11 }))
@@ -307,6 +330,28 @@ describe("MCP bridge orders", function()
 			assert.equal(case[2], given[i][2])
 			assert.same(case[3], given[i][3])
 		end
+	end)
+
+	it("leaves out builders that have no way to the place, and fails when none has", function()
+		units[15] = { team = MY_TEAM, def = BUILDER }
+		isCutOff[15] = true
+		local order = { unit_ids = { 11, 15 }, command = "build", name = "armsolar", x = 160, z = 160 }
+		local result = give(order)
+		assert.equal(1, result.units)
+		assert.same({ 15 }, result.cannot_reach)
+		assert.same({ 11 }, given[1][1])
+		isCutOff[11] = true
+		assert.matches("cannot get to 160, 160", give(order).error)
+		assert.equal(1, #given)
+	end)
+
+	it("refuses a building that the match does not allow", function()
+		teamRules["unitdef_blocked_" .. SOLAR] = "no_wind"
+		local order = { unit_ids = { 11 }, command = "build", name = "armsolar", x = 160, z = 160 }
+		assert.equal("This match does not let you make armsolar", give(order).error)
+		teamRules = { ["builder_blocked_" .. BUILDER .. "_" .. SOLAR] = "tech" }
+		assert.equal("None of these units can build armsolar", give(order).error)
+		assert.same({}, given)
 	end)
 
 	it("says whether a missile is ready for a launch, and which known anti-nukes cover the target", function()

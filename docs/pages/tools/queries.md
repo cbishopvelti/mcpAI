@@ -54,9 +54,12 @@ The [guide](guide.md) has a page of its own.
       "wind_min": 1, "wind_max": 19, "tidal": 21,
       "start_position": { "x": 710, "z": 7109 },
       "metal_spots": { "free": [[6456, 312], [10008, 328], [10392, 592]] },
-      "geo_spots": { "free": [[4464, 9600], [1872, 5488], [7824, 2688], [10416, 6800]] }
+      "geo_spots": { "free": [[4464, 9600], [1872, 5488], [7824, 2688], [10416, 6800]] },
+      "reach": [{ "builders": ["armck", "armcv"], "cannot_reach": [[10008, 328]] }]
     }
     ```
+
+{{ section modules/mcp_bridge/README.md # Reach }}
 
 ## `get_overview`
 

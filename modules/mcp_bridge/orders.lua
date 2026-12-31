@@ -7,7 +7,9 @@ local FirstProduction = require("modules/mcp_bridge/first_production")
 local GameFacts = require("modules/mcp_bridge/game_facts")
 local Missiles = require("modules/mcp_bridge/missiles")
 local OrderMessage = require("modules/mcp_bridge/order_message")
+local Reach = require("modules/mcp_bridge/reach")
 local Unfinished = require("modules/mcp_bridge/unfinished")
+local UnitBlocking = require("common/unitBlocking")
 
 local MAX_ORDERS = 100
 local MAX_PRODUCE = 100
@@ -312,16 +314,27 @@ end
 
 ---@return UnitDefID? unitDefID
 ---@return UnitID[]|string makersOrErr the units able to make it, or why there are none
-local function readMakers(order, unitIDs, wantFactory)
+local function readMakers(teamID, order, unitIDs, wantFactory)
 	local unitDef = type(order.name) == "string" and UnitDefNames[order.name]
 	if not unitDef then
 		return nil, "Unknown unit type: " .. tostring(order.name)
 	end
+	-- the game drops an order for these without a word, such as for wind turbines on a map without wind
+	if UnitBlocking.getBlockedUnitDefs(teamID, { unitDef.id })[unitDef.id] then
+		return nil, "This match does not let you make " .. order.name
+	end
+	local blockedByMaker = UnitBlocking.getBuilderBlockedUnitDefs(teamID)
 	local makers = {}
 	for i = 1, #unitIDs do
 		local makerDefID = Spring.GetUnitDefID(unitIDs[i])
 		local buildable = buildableByDefID[makerDefID]
-		if buildable and buildable[unitDef.id] and (isFactoryByDefID[makerDefID] or false) == wantFactory then
+		local isBlocked = (blockedByMaker[makerDefID] or {})[unitDef.id]
+		if
+			buildable
+			and buildable[unitDef.id]
+			and not isBlocked
+			and (isFactoryByDefID[makerDefID] or false) == wantFactory
+		then
 			makers[#makers + 1] = unitIDs[i]
 		end
 	end
@@ -363,9 +376,9 @@ end
 ---Puts each building on the nearest legal place, because the LLM cannot see what is in the way.
 ---@return integer? unitCount
 ---@return string? err
----@return { places: integer[][] }? details where the buildings go
+---@return { places: integer[][], cannot_reach: UnitID[]? }? details where the buildings go, and who is left out
 local function giveBuild(teamID, order, unitIDs)
-	local unitDefID, makers = readMakers(order, unitIDs, false)
+	local unitDefID, makers = readMakers(teamID, order, unitIDs, false)
 	if not unitDefID then
 		return nil, makers --[[@as string]]
 	end
@@ -385,15 +398,25 @@ local function giveBuild(teamID, order, unitIDs)
 	end
 	local around = { x = area[1], z = area[3], radius = math.min(area[4], MAX_BUILD_RADIUS) }
 
-	local places = {}
+	local places, unable = {}, {}
 	for i = 1, count do
 		local isReplacing = i == 1 and not order.queue
-		local position, placeErr = BuildPlaces.Find(teamID, unitDefID, around, facing, isReplacing and makers or nil)
+		local position, placeErr = BuildPlaces.Find(
+			teamID,
+			unitDefID,
+			around,
+			facing,
+			isReplacing and makers or nil,
+			makers --[[@as UnitID[] ]]
+		)
 		if not position then
 			if i == 1 then
 				return nil, placeErr --[[@as string]]
 			end
 			break
+		end
+		if i == 1 then
+			makers, unable = Reach.Split(makers --[[@as UnitID[] ]], position.x, position.z)
 		end
 		if isReplacing then
 			BuildSites.Forget(makers)
@@ -407,7 +430,7 @@ local function giveBuild(teamID, order, unitIDs)
 			FirstProduction.Plan(teamID, order.name, x, z, productions)
 		end
 	end
-	return #makers, nil, { places = places }
+	return #makers, nil, { places = places, cannot_reach = unable[1] and unable or nil }
 end
 
 ---@param isWaiting boolean
@@ -440,7 +463,7 @@ end
 ---@return integer? unitCount
 ---@return string? err
 local function giveProduce(teamID, order, unitIDs)
-	local unitDefID, makers = readMakers(order, unitIDs, true)
+	local unitDefID, makers = readMakers(teamID, order, unitIDs, true)
 	if not unitDefID then
 		return nil, makers --[[@as string]]
 	end
@@ -511,7 +534,7 @@ end
 
 ---@return integer? unitCount
 ---@return string? err
----@return { launch: table?, places: integer[][]? }? details
+---@return { launch: table?, places: integer[][]?, cannot_reach: UnitID[]? }? details
 local function giveToUnits(teamID, order, unitIDs)
 	if order.command == "stop" then
 		return giveStop(teamID, order, unitIDs)
@@ -549,6 +572,25 @@ end
 -- Units that carry these out are never done, so their groups do not get them back by themselves.
 local ENDLESS = { patrol = true, guard = true }
 
+---@param unitIDs UnitID[]
+---@param leftOut UnitID[]?
+---@return UnitID[]
+local function without(unitIDs, leftOut)
+	if not leftOut then
+		return unitIDs
+	end
+	local isLeftOut, rest = {}, {}
+	for _, unitID in ipairs(leftOut) do
+		isLeftOut[unitID] = true
+	end
+	for _, unitID in ipairs(unitIDs) do
+		if not isLeftOut[unitID] then
+			rest[#rest + 1] = unitID
+		end
+	end
+	return rest
+end
+
 ---@param teamID TeamID
 ---@param order any
 ---@param groups McpGroups
@@ -578,6 +620,7 @@ local function giveOrder(teamID, order, groups, isKnownSite)
 	local unitCount, err, details = giveToUnits(teamID, order, unitIDs)
 	local interrupted, abandoned
 	if unitCount and not (COMMANDS[order.command] or {}).isState then
+		unitIDs = without(unitIDs, details and details.cannot_reach) -- these go on with what they had
 		if not order.queue and not order.finish_first then
 			-- the units still have their old orders, because the new ones are on their way to the simulation
 			abandoned = Unfinished.FindAbandoned(teamID, unitIDs, isKnownSite)
@@ -595,6 +638,7 @@ local function giveOrder(teamID, order, groups, isKnownSite)
 		abandoned = abandoned,
 		launch = details and details.launch,
 		places = details and details.places,
+		cannot_reach = details and details.cannot_reach,
 		skipped = skipped and skipped[1] and skipped or nil,
 		retreating = retreating and retreating > 0 and retreating or nil,
 	}
