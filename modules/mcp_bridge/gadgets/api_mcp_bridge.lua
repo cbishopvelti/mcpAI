@@ -12,6 +12,7 @@ function gadget:GetInfo()
 	}
 end
 
+local KeptState = require("modules/mcp_bridge/kept_state")
 local Missiles = require("modules/mcp_bridge/missiles")
 local OrderMessage = require("modules/mcp_bridge/order_message")
 local Teams = require("modules/mcp_bridge/teams")
@@ -29,7 +30,15 @@ if gadgetHandler:IsSyncedCode() then
 		return Spring.GetUnitCurrentCommand(unitID) == CMD.WAIT
 	end
 
+	local receiveKept = KeptState.NewReceiver()
+
 	function gadget:RecvLuaMsg(message, playerID)
+		local isKept = receiveKept(message, function(teamID)
+			return Teams.MayPlay(playerID, teamID)
+		end)
+		if isKept then
+			return true
+		end
 		local order = OrderMessage.Decode(message)
 		if not order then
 			return false
@@ -100,6 +109,7 @@ local Groups = require("modules/mcp_bridge/groups")
 local Orders = require("modules/mcp_bridge/orders")
 local Queries = require("modules/mcp_bridge/queries")
 local Scripts = require("modules/mcp_bridge/scripts/runner")
+local Snapshot = require("modules/mcp_bridge/snapshot")
 local UnitIdleStates = require("modules/unit_idle_states")
 local UnitKinds = require("modules/mcp_bridge/unit_kinds")
 local Updates = require("modules/mcp_bridge/updates")
@@ -120,6 +130,11 @@ end
 
 local SCRIPT_MILLISECONDS = 2 -- for the scripts of all teams, in one frame
 local MAY_WRITE_SETTING = "MCPNewScripts" -- 0 keeps clients from writing scripts
+
+local KEEP_FRAMES = 10 * GAME_SPEED -- between two copies for a saved game
+local KEPT_VERSION = 1 -- to be raised when the tables of groups, standing orders or memories change
+-- These change what a saved game keeps, and are worth a copy at once.
+local KEPT_METHODS = { set_group = true, run_script = true, stop_script = true, set_updates = true }
 
 local MINOR_KINDS = { economy = true, building = true }
 
@@ -150,12 +165,23 @@ local EVENT_CALLINS = {
 ---@field lastSpotted table<UnitID, integer> frame at which an enemy last came into sight
 ---@field isGameOverSent boolean
 ---@field lastError string? logged already
+---@field kept table<McpKeptPart, string> what a saved game has of it
+---@field mustKeep boolean whether a client's call changed that
 
 local views = {} ---@type table<TeamID, McpTeamView>
 local isRecording = false
 local flights = Flights.new()
 -- LuaUI and its seats come back after a reload, and nobody would tell the clients that their groups and scripts are gone.
+local widgetRunID ---@type string?
 local viewsBeforeReload = {} ---@type table<TeamID, McpTeamView>
+
+---@class McpLoad that the match comes from a saved game
+---@field id string another each time, also for the same saved game
+---@field time integer game seconds
+
+local loaded ---@type McpLoad?
+local hasStarted = false
+local isKeptUnread = {} ---@type table<TeamID, true> teams whose client has yet to get back what the saved game kept
 
 local workerDefIDs = {} ---@type UnitDefID[] builders and factories
 for unitDefID in pairs(UnitDefs) do
@@ -220,10 +246,20 @@ local function newView(seat)
 	local teamID = seat.teamID
 	local updates ---@type McpUpdates
 	local earlier = viewsBeforeReload[teamID] or {}
+	viewsBeforeReload[teamID] = nil
+	local kept = isKeptUnread[teamID] and Snapshot.Decode(KeptState.Get(teamID, "state")) or nil
+	isKeptUnread[teamID] = nil
+	if kept and kept.version ~= KEPT_VERSION then
+		kept = nil
+	end
 	local groups = earlier.groups or Groups.new(teamID)
 	local function record(event)
 		local frame = Spring.GetGameFrame() -- it returns a second value, which `record` must not get
 		updates:record(event, frame)
+	end
+	if kept then
+		groups:import(kept.groups)
+		EnemyMemory.Import(teamID, kept.memories)
 	end
 	groups:connect({ isIdle = isIdle, record = record })
 	local scripts = earlier.scripts or Scripts.new(teamID, groups, library)
@@ -240,6 +276,13 @@ local function newView(seat)
 		end,
 	})
 	updates:restart(Spring.GetGameFrame())
+	if earlier.updates then
+		updates:configure(earlier.updates:getSettings())
+	end
+	if kept then
+		updates:configure(kept.settings)
+		scripts:import(kept.scripts, Snapshot.Decode(KeptState.Get(teamID, "codes")) or {})
+	end
 	local access = { ctrl = teamID, read = teamID, select = teamID }
 	CallAsTeam(access, rememberVisible, teamID)
 	return {
@@ -253,7 +296,39 @@ local function newView(seat)
 		wasIdle = {},
 		lastSpotted = {},
 		isGameOverSent = false,
+		kept = {},
+		mustKeep = true,
 	}
+end
+
+---Has the next saved game hold the client's groups, scripts and settings as they are now.
+---@param view McpTeamView
+local function keep(view)
+	view.mustKeep = false
+	local teamID = view.seat.teamID
+	local scripts, codes = view.scripts:export()
+	local parts = {
+		codes = Snapshot.Encode(codes),
+		state = Snapshot.Encode({
+			version = KEPT_VERSION,
+			groups = view.groups:export(),
+			memories = EnemyMemory.Export(teamID),
+			settings = view.updates:getSettings(),
+			scripts = scripts,
+		}),
+	}
+	for _, part in ipairs({ "codes", "state" }) do -- a script needs its code
+		if view.kept[part] ~= parts[part] then
+			view.kept[part] = parts[part]
+			KeptState.Send(teamID, part, parts[part])
+		end
+	end
+end
+
+---@param teamID TeamID
+local function keepNothing(teamID)
+	KeptState.Send(teamID, "state", "")
+	KeptState.Send(teamID, "codes", "")
 end
 
 ---@param seats McpSeat[]
@@ -267,8 +342,12 @@ local function followSeats(seats)
 			current[seat.teamID] = newView(seat)
 		end
 	end
+	for teamID in pairs(views) do
+		if not current[teamID] then
+			keepNothing(teamID) -- the groups of a client that left go with it
+		end
+	end
 	views = current
-	viewsBeforeReload = {}
 
 	local shouldRecord = next(views) ~= nil
 	if shouldRecord ~= isRecording then
@@ -367,6 +446,7 @@ local function answer(request)
 		else
 			response.ok = true
 			response.result = result
+			view.mustKeep = view.mustKeep or KEPT_METHODS[request.method] or false
 		end
 	end
 	Script.LuaUI.McpDeliver(request.clientID, response)
@@ -586,17 +666,47 @@ function gadget:Initialize()
 	end
 end
 
-function gadget:Update()
-	-- the widget comes and goes; without it nobody has a seat
-	if not Script.LuaUI("McpTake") then
-		if isRecording then
-			local earlier = views
-			followSeats({})
-			viewsBeforeReload = earlier
-		end
+---A new match has its first update before its first frame.
+local function lookForLoad()
+	hasStarted = true
+	local frame = Spring.GetGameFrame()
+	if frame <= 0 then
 		return
 	end
-	local seats, requests, stops = Script.LuaUI.McpTake()
+	-- os.time is too coarse for the engine's numbers
+	loaded = { id = os.date("%Y-%m-%d %H:%M:%S"), time = math.floor(frame / GAME_SPEED) }
+	for _, teamID in ipairs(Spring.GetTeamList()) do
+		if KeptState.Get(teamID, "state") then
+			isKeptUnread[teamID] = true
+		end
+	end
+end
+
+---Keeps the views until the clients are back, after a reload of LuaUI.
+local function suspend()
+	if isRecording then
+		for teamID, view in pairs(views) do
+			viewsBeforeReload[teamID] = view
+		end
+		views = {} -- first, so that a saved game keeps them
+		followSeats({})
+	end
+end
+
+function gadget:Update()
+	if not hasStarted then
+		lookForLoad()
+	end
+	-- the widget comes and goes; without it nobody has a seat
+	if not Script.LuaUI("McpTake") then
+		suspend()
+		return
+	end
+	local seats, requests, stops, runID = Script.LuaUI.McpTake(loaded)
+	if runID ~= widgetRunID then
+		widgetRunID = runID
+		suspend()
+	end
 	followSeats(seats)
 	for _, stop in ipairs(stops or {}) do
 		if views[stop.teamID] then
@@ -605,6 +715,11 @@ function gadget:Update()
 	end
 	for _, request in ipairs(requests) do
 		answer(request)
+	end
+	for _, view in pairs(views) do
+		if view.mustKeep then
+			keep(view)
+		end
 	end
 end
 
@@ -639,6 +754,9 @@ function gadget:GameFrame(frame)
 		for _, view in pairs(views) do
 			EnemyMemory.Refresh(view.seat.teamID, view.allyTeamID, frame)
 			follow(view, frame)
+			if frame % KEEP_FRAMES == 0 then
+				keep(view)
+			end
 		end
 		showRunningScripts()
 	end

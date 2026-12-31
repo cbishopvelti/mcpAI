@@ -184,9 +184,10 @@ end
 function Picks.Explain(pick, code)
 	if not pick and code then
 		return IN_LOBBY
-			.. ("No player or AI in the lobby has the code %s now. Ask the player for the present code, and join again with it."):format(
-				code
-			)
+			.. (
+				"No player or AI in the lobby has the code %s now. If the player is about to load a saved game, the code is "
+				.. "still right, and works once that has loaded. Else ask them for the present code, and join again with it."
+			):format(code)
 	elseif not pick then
 		return IN_LOBBY
 			.. "Ask the player for the code that the lobby shows beside their name or their AI, and join again with it."

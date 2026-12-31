@@ -41,6 +41,12 @@ LOADING = (
 )
 
 
+LOADED = (
+    "The player loaded a saved game, so the match goes on from second {time}. Forget what came after that. What you had set up "
+    "by then goes on, but scripts began again from their start: see list_groups and list_scripts."
+)
+
+
 class GameError(Exception):
     """A failure the LLM should read."""
 
@@ -62,6 +68,7 @@ class Seat:
     team_name: Any
     role: Any = None
     instructions: Any = None
+    loaded: Any = None  # {"id", "time"} when the match comes from a saved game
 
 
 class Inbox:
@@ -142,9 +149,12 @@ class Inbox:
             self._told_place = None
             return {"reason": "seat", "seat": {"problem": self.no_seat_reason}}
         told = {"team_id": seat.team_id, "team_name": seat.team_name, "map": seat.map}
+        if isinstance(seat.loaded, dict):
+            told["loaded"] = LOADED.format(time=seat.loaded.get("time"))
         if seat.instructions is not None:
             told |= {"role": seat.role, "instructions": seat.instructions}
-            told = self._announce("connected in the match", seat.role, seat.team_name, seat.game_id) | told
+            where = "connected in the match" if seat.loaded is None else "connected in the saved game that they loaded"
+            told = self._announce(where, seat.role, seat.team_name, (seat.game_id, seat.loaded)) | told
         return {"reason": "seat", "seat": told}
 
     def _announce(self, where: str, role: Any, name: Any, game_id: Any = None) -> dict[str, str]:
@@ -343,6 +353,7 @@ class Game:
                 message.get("team_name"),
                 message.get("role"),
                 message.get("instructions"),
+                message.get("loaded"),
             )
         )
 

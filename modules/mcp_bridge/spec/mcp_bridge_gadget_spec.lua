@@ -27,6 +27,10 @@ describe("MCP Bridge gadget", function()
 	local records ---@type table<string, table<string, integer>>[]
 	local runningShown ---@type table[]
 	local stops ---@type table[]
+	local runID ---@type string
+	local loadTold ---@type McpLoad?
+	local rulesParams ---@type table<string, string?> of all teams, as a saved game keeps them
+	local receive ---@type function
 	local registered ---@type integer? which commands UnitCommand hears of
 
 	local function start(isSynced)
@@ -61,10 +65,11 @@ describe("MCP Bridge gadget", function()
 			end,
 			Script = {
 				LuaUI = setmetatable({
-					McpTake = function()
+					McpTake = function(load)
+						loadTold = load
 						local taken = requests
 						requests = {}
-						return seats, taken, stops
+						return seats, taken, stops, runID
 					end,
 					McpGetScript = function(name)
 						return library[name]
@@ -157,6 +162,22 @@ describe("MCP Bridge gadget", function()
 			},
 			Spring = {
 				Log = function() end,
+				GetTeamList = function()
+					return { HUMAN_TEAM, RED, BLUE, GAIA }
+				end,
+				GetTeamRulesParam = function(teamID, name)
+					return rulesParams[teamID .. name]
+				end,
+				SetTeamRulesParam = function(teamID, name, value, access)
+					assert.same({ private = true }, access)
+					rulesParams[teamID .. name] = value
+				end,
+				SendLuaRulesMsg = function(message)
+					receive = receive or SpecEnv.include(env, "modules/mcp_bridge/kept_state.lua").NewReceiver()
+					receive(message, function()
+						return true
+					end)
+				end,
 				GetConfigInt = function()
 					return mayWrite
 				end,
@@ -296,6 +317,7 @@ describe("MCP Bridge gadget", function()
 		seats = { { seatID = 1, teamID = RED, clientID = 51 }, { seatID = 2, teamID = BLUE, clientID = 52 } }
 		requests, delivered, idle, given = {}, {}, {}, {}
 		frame, mayWrite = 300, 1
+		runID, loadTold, rulesParams, receive = "first", nil, {}, nil
 		players = { [0] = { spectator = false, team = HUMAN_TEAM } }
 		units = {
 			[11] = { team = RED, def = BUILDER, seenBy = {} },
@@ -652,15 +674,106 @@ describe("MCP Bridge gadget", function()
 			end)
 
 			it("keeps the groups while LuaUI reloads, but not for a new seat", function()
-				local reloaded = seats
+				local before = seats
 				seats = nil
 				gadget:Update()
-				seats = reloaded
+				seats = before
 				gadget:Update()
 				assert.equal("guard", call("list_groups").result.groups[1].group)
+				assert.equal(300, call("set_updates", { interval_seconds = 300 }).result.interval_seconds)
+				-- it mostly reloads between two updates, and the clients take a moment
+				seats, runID = {}, "second"
+				gadget:Update()
+				gadget:Update()
+				seats = before
+				gadget:Update()
+				assert.equal("guard", call("list_groups").result.groups[1].group)
+				assert.equal(300, call("set_updates").result.interval_seconds)
 				seats = { { seatID = 3, teamID = RED, clientID = 51 } }
 				gadget:Update()
 				assert.same({}, call("list_groups").result.groups)
+			end)
+		end)
+
+		describe("in a saved game", function()
+			local LOOP = "tell(args.word) while true do wait(1) end"
+
+			local function call(method, params)
+				requests = { { clientID = 51, teamID = RED, id = 1, method = method, params = params or {} } }
+				gadget:Update()
+				return table.remove(delivered).message.result
+			end
+
+			local function load()
+				frame = 900
+				start(false)
+				-- the clients come a moment later
+				local before = seats
+				seats = {}
+				gadget:Update()
+				seats = before
+				gadget:Update()
+			end
+
+			before_each(function()
+				frame = 0
+				start(false)
+				gadget:Update()
+				frame = 300
+				assert(call("set_group", { group = "army", add = { 12 } }))
+				assert(call("run_script", { group = "army", name = "loop", code = LOOP, args = { word = "hi" } }))
+				assert(call("set_updates", { interval_seconds = 300 }))
+				assert(call("set_group", { group = "guard", add = { 11 }, defend = { x = 10, z = 20, radius = 50 } }))
+			end)
+
+			it("has the groups, standing orders, scripts and settings again, and tells the widget", function()
+				assert.is_nil(loadTold)
+				load()
+				assert.equal(30, loadTold.time)
+				local groups = call("list_groups").groups
+				assert.same({ "army", "guard" }, { groups[1].group, groups[2].group })
+				assert.is_true(groups[1].script)
+				assert.equal(50, groups[2].standing_orders.defend.radius)
+				assert.equal("loop", call("list_scripts").running[1].script)
+				assert.equal(300, call("set_updates").interval_seconds)
+				gadget:GameFrame(frame)
+				for second = 1, 21 do
+					gadget:GameFrame(frame + second * 30)
+				end
+				assert.equal("hi", delivered[1].message.events[1].text)
+			end)
+
+			it("can be saved and loaded again", function()
+				load()
+				load()
+				assert.equal(2, #call("list_groups").groups)
+				assert.equal(1, #call("list_scripts").running)
+			end)
+
+			it("does not start a script that the player turned off since", function()
+				load()
+				local getScript = env.Script.LuaUI.McpGetScript
+				start(false)
+				env.Script.LuaUI.McpGetScript = function(name)
+					return name == "loop" and { isEnabled = false } or getScript(name)
+				end
+				gadget:Update()
+				assert.same({}, call("list_scripts").running)
+				assert.equal(2, #call("list_groups").groups)
+			end)
+
+			it("does without what it cannot read", function()
+				for name in pairs(rulesParams) do
+					rulesParams[name] = "{s5:gro"
+				end
+				load()
+				assert.same({}, call("list_groups").groups)
+			end)
+
+			it("keeps nothing of a client that left", function()
+				seats = {}
+				gadget:Update()
+				assert.same({}, rulesParams)
 			end)
 		end)
 

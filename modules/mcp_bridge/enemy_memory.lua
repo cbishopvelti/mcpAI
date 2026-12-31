@@ -103,4 +103,17 @@ function EnemyMemory.Get(teamID, unitID)
 	return memories[teamID] and memories[teamID][unitID]
 end
 
+---For a saved game.
+---@param teamID TeamID
+---@return table<UnitID, McpMemory>
+function EnemyMemory.Export(teamID)
+	return memories[teamID] or {}
+end
+
+---@param teamID TeamID
+---@param kept table<UnitID, McpMemory> from Export
+function EnemyMemory.Import(teamID, kept)
+	memories[teamID] = kept
+end
+
 return EnemyMemory
