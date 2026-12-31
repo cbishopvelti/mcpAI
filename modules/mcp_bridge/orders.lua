@@ -509,6 +509,9 @@ local function giveToUnits(teamID, order, unitIDs)
 	return #unitIDs, nil, { launch = describeLaunch(teamID, order, unitIDs, params) }
 end
 
+-- Units that carry these out are never done, so their groups do not get them back by themselves.
+local ENDLESS = { patrol = true, guard = true }
+
 ---@param teamID TeamID
 ---@param order any
 ---@param groups McpGroups
@@ -533,13 +536,18 @@ local function giveOrder(teamID, order, groups)
 		end
 	end
 	local unitCount, err, details = giveToUnits(teamID, order, unitIDs)
+	local interrupted
 	if unitCount and not (COMMANDS[order.command] or {}).isState then
-		groups:onDirectOrder(unitIDs, false)
+		interrupted = groups:onDirectOrder(unitIDs, false)
+		interrupted = interrupted[1] and interrupted or nil
 	end
+	local isEndless = ENDLESS[order.command]
 	return {
 		ok = unitCount ~= nil,
 		units = unitCount,
 		error = err,
+		returns_to = not isEndless and interrupted or nil,
+		taken_from = isEndless and interrupted or nil,
 		launch = details and details.launch,
 		places = details and details.places,
 		skipped = skipped and skipped[1] and skipped or nil,

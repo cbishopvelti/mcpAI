@@ -55,6 +55,13 @@ One tool gives every command to units, with up to 100 orders in a call.
     }
     ```
 
+## `plan_opening`
+
+{{ tool plan_opening }}
+
+In the lobby the AI has time to think, so it plans its opening there. The game carries it out in the first moment of the match, on the
+places nearest to where the team starts. The plan stays for the next matches of the same chat.
+
 ## Commands
 
 {{ table modules/mcp_bridge/README.md # Orders # `command` }}

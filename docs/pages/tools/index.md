@@ -20,6 +20,7 @@ them is the AI. The examples are from a match of Beyond All Reason on the map Su
 | [`get_map`](queries.md#get_map) | Size, wind and metal spots |
 | [`get_overview`](queries.md#get_overview) | A small picture of the terrain and the enemy's defences |
 | [`get_path`](queries.md#get_path) | Whether and how a unit gets somewhere |
+| [`compare_strength`](queries.md#compare_strength) | Whether an attack would succeed |
 | [`list_teams`](queries.md#list_teams) | Allies and enemies |
 | [`list_units`](queries.md#list_units) | Units by area, kind or name |
 | [`list_features`](queries.md#list_features) | Wrecks, rocks and trees |
@@ -29,6 +30,7 @@ them is the AI. The examples are from a match of Beyond All Reason on the map Su
 | [`find_build_position`](queries.md#find_build_position) | The nearest legal place for a building |
 | **[Giving orders](orders.md)** | |
 | [`give_orders`](orders.md#give_orders) | Every command to units |
+| [`plan_opening`](orders.md#plan_opening) | Say before the match what to build first |
 | **[Groups and standing orders](groups.md)** | |
 | [`set_group`](groups.md#set_group) | Name a group and give it rules |
 | [`list_groups`](groups.md#list_groups) | How each group is doing |

@@ -12,13 +12,14 @@ describe("MCP bridge scripts", function()
 	local secondsPerQuery ---@type number
 	local canScript ---@type string? why not
 	local isScripted ---@type table<string, boolean>
+	local isAway ---@type boolean
 	local saved ---@type table<string, table> the scripts in the library
 	local recorded ---@type table<string, table<string, integer>>
 
 	before_each(function()
 		mine, given, events, frame, milliseconds = { 1, 2 }, {}, {}, 3000, 0
 		secondsPerQuery, canScript, isScripted = 0, nil, {}
-		saved, recorded = {}, {}
+		saved, recorded, isAway = {}, {}, false
 		local env = SpecEnv.new({
 			Game = { gameSpeed = 30 },
 			Spring = {
@@ -91,6 +92,10 @@ describe("MCP bridge scripts", function()
 				return mine
 			end,
 			onScriptOrder = function() end,
+			callTogether = function() end,
+			isAway = function()
+				return isAway
+			end,
 			getScriptGroup = function(_, unitID)
 				return table.contains(mine, unitID) and next(isScripted) or nil
 			end,
@@ -155,6 +160,45 @@ describe("MCP bridge scripts", function()
 		assert.are.same({ 2 }, given[2].unit_ids)
 		assert.are.same({ { event = "script_ended", group = "army", script = "test" } }, events)
 		assert.is_false(isScripted.army)
+	end)
+
+	it("pauses while all of its units are away", function()
+		run("while #my_units() > 0 do wait(1) end")
+		mine, isAway = {}, true
+		tick(90)
+		assert.are.equal(1, #scripts:list())
+		mine, isAway = { 1 }, false
+		tick(31)
+		assert.are.equal(1, #scripts:list())
+		mine = {}
+		tick(31)
+		assert.are.same({}, scripts:list())
+	end)
+
+	it("gives its last orders to units that come back", function()
+		run([[
+			give_orders({ command = "move", x = 1, z = 1 })
+			give_orders({ command = "move", x = 2, z = 2, unit_ids = { 2 } })
+			wait(1)
+			give_orders({ command = "fight", x = 3, z = 3, queue = true })
+			wait(1)
+			give_orders({ command = "attack", x = 4, z = 4 })
+			wait(1)]])
+		mine = { 2 }
+		tick(30)
+		given = {}
+		scripts:onReturned("army", { 1, 2 })
+		assert.are.same({
+			{ command = "move", x = 1, z = 1, unit_ids = { 1 } },
+			{ command = "fight", x = 3, z = 3, queue = true, unit_ids = { 1 } },
+			{ command = "move", x = 2, z = 2, unit_ids = { 2 } },
+			{ command = "fight", x = 3, z = 3, queue = true, unit_ids = { 2 } },
+		}, given)
+		tick(30)
+		given = {}
+		scripts:onReturned("army", { 1 })
+		scripts:onReturned("other", { 1 })
+		assert.are.same({}, given)
 	end)
 
 	it("tells what is wrong, and in which line", function()

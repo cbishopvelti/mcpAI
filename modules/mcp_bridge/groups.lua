@@ -15,6 +15,10 @@ local NO_ORDER = "none"
 local POSTS = { "defend", "attack_when_gathered", "scout" }
 -- The standing orders that a group keeps while a script commands it.
 local BESIDE_SCRIPTS = { retreat = true, avoid_guns = true }
+-- After its direct order a unit stays idle for so long before the group has it back, so that another order can follow.
+local RETURN_FRAMES = 5 * Game.gameSpeed
+-- A person may have put it there on purpose, and is slower.
+local RETURN_FRAMES_PERSON = 30 * Game.gameSpeed
 local JOIN_KINDS = { combat = true, builder = true }
 
 local KINDS, SEQUENCE = StandingOrders.KINDS, StandingOrders.SEQUENCE
@@ -31,6 +35,7 @@ local KINDS, SEQUENCE = StandingOrders.KINDS, StandingOrders.SEQUENCE
 ---@class McpGroupsCallbacks
 ---@field isIdle fun(unitID: UnitID): boolean
 ---@field record fun(event: table)
+---@field onReturned fun(group: string, unitIDs: UnitID[]) called when a group with a script has units back, or gets more
 
 ---@class McpGroups
 ---@field private teamID TeamID
@@ -174,7 +179,11 @@ function Groups:describe(group, withUnitIDs)
 	local troops = self:getTroops(group)
 	local units, currentOrders = {}, {}
 	local count, sumHealth, sumX, sumZ = 0, 0, 0, 0
+	local onDirectOrders = {}
 	for _, unitID in ipairs(table.sortedKeys(group.members)) do
+		if group.members[unitID].direct then
+			onDirectOrders[#onDirectOrders + 1] = unitID
+		end
 		local unitDefID = Spring.GetUnitDefID(unitID)
 		local name = UnitDefs[unitDefID].name
 		local isFactory = UnitKinds.GetKind(unitDefID) == "factory"
@@ -204,6 +213,7 @@ function Groups:describe(group, withUnitIDs)
 		orders = currentOrders,
 		join_from = group.factoryIDs[1] and group.factoryIDs or nil,
 		join_kind = group.factoryIDs[1] and group.joinKind or nil,
+		on_direct_orders = onDirectOrders[1] and (withUnitIDs and onDirectOrders or #onDirectOrders) or nil,
 		standing_orders = standingOrders,
 		script = group.isScripted or nil,
 	}
@@ -211,6 +221,31 @@ end
 
 --------------------------------------------------------------------------------
 -- For the game ----------------------------------------------------------------
+
+---Has the members back that are done with their direct orders.
+---@private
+---@param group McpGroup
+function Groups:takeBack(group)
+	local frame, returned = Spring.GetGameFrame(), {}
+	for _, unitID in ipairs(table.sortedKeys(group.members)) do
+		local member = group.members[unitID]
+		local direct = member.direct
+		if direct and not self.callbacks.isIdle(unitID) then
+			direct.idleFrame = nil
+		elseif direct then
+			direct.idleFrame = direct.idleFrame or frame
+			if frame - direct.idleFrame >= (direct.isByPerson and RETURN_FRAMES_PERSON or RETURN_FRAMES) then
+				Troops.TakeBack(member)
+				if not member.retreat then
+					returned[#returned + 1] = unitID
+				end
+			end
+		end
+	end
+	if group.isScripted and returned[1] then
+		self.callbacks.onReturned(group.name, returned)
+	end
+end
 
 ---To be called once a second.
 function Groups:tick()
@@ -222,6 +257,7 @@ function Groups:tick()
 			group.isEmptyReported = true
 			self.callbacks.record({ event = "group_empty", group = name })
 		end
+		self:takeBack(group)
 		local troops = self:getTroops(group)
 		for _, kind in ipairs(SEQUENCE) do
 			if group.orders[kind] then
@@ -290,24 +326,41 @@ function Groups:answerCalls()
 	self.calls = {}
 end
 
----An order from the client or a person goes before what the group does by itself.
+---Whether the group sends the member somewhere again after a direct order.
+---@param group McpGroup
+---@param member McpGroupMember
+---@return boolean
+local function hasUseFor(group, member)
+	return group.isScripted
+		or not member.isReleased and table.any(POSTS, function(kind)
+			return group.orders[kind] ~= nil
+		end)
+end
+
+---An order from the client or a person goes before what the group does by itself, until the unit has carried it out.
 ---@param unitIDs UnitID[]
 ---@param isByPerson boolean
+---@return string[] interrupted names of the groups whose script or standing order has to do without some of them
 function Groups:onDirectOrder(unitIDs, isByPerson)
+	local interrupted = {}
 	for _, unitID in ipairs(unitIDs) do
 		local group = self.groupByUnitID[unitID]
 		if group then
 			local member = group.members[unitID]
-			member.isReleased, member.isWithPerson, member.heldBy = true, isByPerson, nil
+			member.direct, member.heldBy = { isByPerson = isByPerson }, nil
 			member.orderedFrame = Spring.GetGameFrame()
 			if member.retreat then
 				member.retreat = "overruled"
 			end
+			if hasUseFor(group, member) then
+				interrupted[group.name] = true
+			end
 		end
 	end
+	return table.sortedKeys(interrupted)
 end
 
----Whether a unit without orders is where its group wants it.
+---Whether a unit without orders is where its group wants it, or about to be sent there.
 ---@param unitID UnitID
 ---@return boolean
 function Groups:isStandingBy(unitID)
@@ -315,7 +368,7 @@ function Groups:isStandingBy(unitID)
 	if not group then
 		return false
 	end
-	if group.isScripted and not group.members[unitID].isReleased then
+	if group.isScripted then
 		return true
 	end
 	for kind, order in pairs(group.orders) do
@@ -354,7 +407,7 @@ function Groups:getOrderable(name)
 	return unitIDs, retreating
 end
 
----The members that a script may command: all but those that retreat, turn back from a gun, or got a direct order.
+---The members that a script may command: all but those that retreat, turn back from a gun, or carry out a direct order.
 ---@param name string
 ---@return UnitID[]
 function Groups:getScripted(name)
@@ -364,12 +417,25 @@ function Groups:getScripted(name)
 		for _, unitID in ipairs(table.sortedKeys(group.members)) do
 			local member = group.members[unitID]
 			local isTurningBack = member.heldBy and not self.callbacks.isIdle(unitID)
-			if self:isOwnUnit(unitID) and not member.retreat and not member.isReleased and not isTurningBack then
+			if self:isOwnUnit(unitID) and not member.retreat and not member.direct and not isTurningBack then
 				unitIDs[#unitIDs + 1] = unitID
 			end
 		end
 	end
 	return unitIDs
+end
+
+---Whether the group has units, but all of them retreat, turn back or carry out direct orders. Scripts often end when they
+---have no units left, so they should not see this.
+---@param name string
+---@return boolean
+function Groups:isAway(name)
+	local group = self.groups[name]
+	return group ~= nil
+		and table.any(group.members, function(member)
+			return self:isOwnUnit(member.unitID)
+		end)
+		and not self:getScripted(name)[1]
 end
 
 ---@param name any
@@ -407,9 +473,15 @@ end
 ---@return string? name of its group, if a script commands the unit
 function Groups:getScriptGroup(unitID)
 	local group = self.groupByUnitID[unitID]
-	if group and group.isScripted and not group.members[unitID].isReleased then
+	if group and group.isScripted and not group.members[unitID].direct then
 		return group.name
 	end
+end
+
+---Has all members take part again, as a new standing order does. To be called before a script's first step.
+---@param name string
+function Groups:callTogether(name)
+	Troops.CallTogether(self:getTroops(self.groups[name]))
 end
 
 ---@param name string
@@ -555,6 +627,9 @@ function Groups:set(params)
 	end
 	for _, unitID in ipairs(changes.add) do
 		self:add(group, unitID)
+	end
+	if group.isScripted and changes.add[1] then
+		self.callbacks.onReturned(name, changes.add)
 	end
 	local troops = self:getTroops(group)
 	for _, kind in ipairs(changes.cancel) do

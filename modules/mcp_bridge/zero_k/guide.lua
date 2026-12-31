@@ -47,7 +47,7 @@ Look for the enemy early with a cheap fast unit, and again before each attack. p
 FIGHT
 - Each factory has the same roles: raiders beat skirmishers and hunt extractors and constructors, riots beat raiders, skirmishers outrange riots, assaults take turrets. `get_unit_type` tells which is which. Mix them and counter what you see.
 - Raid early and all the time. Undefended extractors are the best target.
-- Gather 8 or more out of enemy range and go in together. Pull damaged units back: they repair near staticcon.
+- Gather 8 or more out of enemy range, check `compare_strength`, and go in together. Pull damaged units back: they repair near staticcon.
 - Never gather within range of a known gun; compare `enemy_defence_ranges`. To break a fortified position go around it, or use artillery from `siege_ranges` with guards and sight of the target.
 - turretheavy, turretantiheavy and staticarty only fire while linked to 50 energy of power plants: kill the plants or pylons.
 

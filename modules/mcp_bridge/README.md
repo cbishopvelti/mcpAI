@@ -60,10 +60,12 @@ MCP client  <-- stdio -->  server  ---- TCP, 127.0.0.1 -->  widget (LuaUI)  <-->
 | `kept_state.lua` | What a saved game keeps of a client's groups, scripts and settings |
 | `snapshot.lua` | Turns tables into text and back, for that |
 | `opening.lua` | What a client needs for its first orders |
+| `planned_opening.lua` | The opening that a client plans before the match |
 | `first_production.lua` | What new factories are to make first |
 | `areas.lua` | Gathers units and features into areas |
 | `enemy_groups.lua` | Follows the enemies in sight or on radar, for `enemy_groups` of `get_summary` |
 | `commander_watch.lua` | Notices enemies that come for a commander |
+| `strength.lua` | `compare_strength` |
 | `turrets.lua` | Keeps construction turrets at work |
 | `factory_exits.lua` | Finds factories with a unit that does not get out |
 | `updates.lua` | When an update is sent, and the events it carries |
@@ -200,7 +202,7 @@ update, oldest first, capped at 200; `dropped_events` counts what the cap discar
 
 The update with `game_start` also has `opening`, so that the LLM can give its first orders without asking anything:
 `builders` (each `unit_id`, `name`, `x`, `z`, `build_options`), `metal_spots` (the 8 nearest free ones, as `[x, z]`, absent where
-metal is everywhere and `metal_map` is true), `wind_min` and `wind_max`. The server leaves it out for a helper.
+metal is everywhere and `metal_map` is true), `wind_min`, `wind_max`, and `planned` when the game gave a [planned opening](#the-planned-opening). The server leaves it out for a helper.
 
 An update is sent when `interval_seconds` of game time have passed, or when an event named in `wake_on` happens and
 `min_gap_seconds` have passed since the last update. The first `under_attack` or `unit_destroyed` of a fight does not wait for that gap. A fight ends after 30 seconds without a hit within
@@ -267,6 +269,7 @@ in their reach. For the player's own team the game's widget does that, unless th
 | `get_map` | | `name`, `width`, `height`, `min_ground`, `max_ground`, `water` (boolean), `wind_min`, `wind_max`, `tidal`, `start_position` (`x`, `z`), `metal_map` (true where metal is everywhere, and `metal_spots` is empty), `metal_spots` and `geo_spots` (each `[x, z]` pairs under `free`, `own`, `ally` or `enemy`, by who holds the spot; an empty one is absent) |
 | `get_overview` | | `cell` (elmos), `terrain` and `enemies`, as [below](#the-overview) |
 | `get_path` | `unit_id` (own), `x`, `z` | `reachable`, `length` (elmos), `seconds` at full speed, `waypoints` (up to 6 `[x, z]`, the last where the path ends, which is short of `x`, `z` when that is not reachable), `guns` (`{name: count}` of the known enemy buildings whose range the path enters). Only `reachable` when no path was found. Aircraft fly straight, and get no `guns` |
+| `compare_strength` | `x`, `z`, `radius` (default 1000, max 5000), `group` or `unit_ids` (without both: all armed mobile units of the team, without builders) | `yours` and `enemy` (each `units` as `{name: count}`, `metal`, `range`, the longest), `advantage`, `in_sight` (whether the team sees the place now), as [below](#comparing-strength) |
 | `list_teams` | | `teams`: `team_id`, `ally_team_id`, `relation` (`self`, `ally`, `enemy`), `faction`, `is_ai`, `dead`, `name` |
 | `list_units` | `scope` (`own`, `ally`, `enemy`; default `own`), `kind` (`builder`, `factory`, `combat`, `building`, `economy`), `name`, `x`, `z`, `radius`, `detail` (`areas`, `ids`, `units`; default `areas`), `limit` (of areas or units; default 100, max 500) | `areas` or `units`, as [below](#lists-of-units); `total` (units), `truncated` |
 | `get_unit` | `unit_id` | A row of `units` plus `title`, `max_health`, `orders` (`command`, target or position), `build_options` (names), `fire_state`, `move_state`, `repeat`, `missiles`, as far as the team may see |
@@ -296,7 +299,8 @@ estimates without a source.
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `give_orders` | `orders`, a list of up to 100 | `results`, one per order in the same sequence: `ok`, `units` (count), `error`, `skipped`, the IDs that are dead or not the team's, `retreating`, how many of a `group` were left out, and `places` of a `build` order, the `[x, z]` of each building |
+| `give_orders` | `orders`, a list of up to 100 | `results`, one per order in the same sequence: `ok`, `units` (count), `error`, `skipped`, the IDs that are dead or not the team's, `retreating`, how many of a `group` were left out, and `places` of a `build` order, the `[x, z]` of each building. `returns_to` names the groups whose script or standing order has the units back [after the order](#groups-and-standing-orders), and `taken_from` those that do not, because `patrol` and `guard` never end |
+| `plan_opening` | `steps`, a list of up to 20: `name`, `count`, `dx`, `dz` (elmos from the builder, default 0), `then_produce` | `steps` (count). Refused after the first minute. See [below](#the-planned-opening) |
 | `set_group` | `group`, `add`, `remove`, `join_from`, `join_kind`, `retreat`, `attack_when_gathered`, `defend`, `scout`, `avoid_guns`, `balance_economy`, `rebuild`, `claim_metal`, `reclaim`, `cancel`, `disband` | The group, as [below](#groups-and-standing-orders), and `skipped` for the IDs in `add` that are dead or not the team's |
 | `run_script` | `group`, `name`, `code` (Lua, up to 16000 characters; without it, the script `name` of the library runs), `description`, `args` (an object) | `group`, `script`, `not_saved` (why, if the library could not keep it), `state` (`running` or `ended`), `problem`. An error, with the line, when the script fails before its first pause. See [below](#scripts) |
 | `stop_script` | `group` | `group`, `state` (`stopped`) |
@@ -370,6 +374,21 @@ up to 8 groups with the most metal first. It is brought up to date once a second
 | `metal` | What the known ones cost together, as a measure of strength |
 | `heading`, `speed` | `N`, `NE`, `E` and so on, and elmos per second, over the last 5 to 10 seconds. Left out for a group that stands, or has just come into sight |
 
+### Comparing strength
+
+The enemy side has the armed enemies within `radius` of the place that the team sees or has on radar, the buildings there that
+it remembers, and those further away whose guns reach the place. A moving dot on radar counts as the average of the known
+enemies there, or of the team's own units when none is known.
+
+`advantage` is the team's power divided by the enemy's, up to 100, and absent when no known enemy there can hurt the units. The power
+of a side is its health times its damage per second against the other side, since twice as many units last twice as long and do twice
+the damage meanwhile. The ratio of the ranges, at most 2, comes on top: to the third power, or to the first when
+the side with the longer range is mostly turrets.
+
+That rule was fitted to fights in the engine between units of one type on each side, most of them early ones, in both games. In
+those, whoever had an advantage of 1.5 or more won. It knows nothing of terrain, area damage, D-guns, shields, repair or how well units
+are steered.
+
 ### Commanders under threat
 
 `commander_threatened` comes when enemies worth 400 metal or more could have one of the team's commanders in range within 15
@@ -405,6 +424,15 @@ only). An enemy known only from radar has `radar: true` and no `name`. A remembe
 A remembered building stays listed until the team sees its place without it, so it may have been destroyed. The memory
 begins when a client first gets the team.
 
+#### The planned opening
+
+The game gives the orders of `plan_opening` in the first frame in which the team has a builder and the metal spots are known, unless that
+builder has orders by then. `planned` in the `opening` of `game_start` has `done`, how many went through, and `problems`. The client names units of
+any faction, and gets those of its own: the ones with the same name after the prefix, or the counterparts in `planned_opening.lua`.
+
+An LLM has no team before the match, but time to think. So the server takes the plan in the lobby, keeps it for all later matches, and sends it
+with each new `seat` that is `starting`.
+
 ### Groups and standing orders
 
 An LLM takes many seconds for each step, so it leaves to the game what must happen at once. It names a group of its
@@ -431,12 +459,13 @@ of `join_kind` (`combat`, the default, or `builder`) join by themselves. A call 
 
 Who goes first:
 
-- A direct order, from the client or from a person who shares the team, wins over standing orders. The unit no longer
-  gathers, defends or scouts until `add` names it again, and one that was retreating does not retreat again before it has
-  recovered. Setting a fire state or another state changes nothing here.
+- A direct order, from the client or from a person who shares the team, wins over standing orders until the unit has
+  carried it out. Once it has been idle for 5 seconds, or 30 after an order from a person, it gathers, defends or scouts
+  again, and goes on retreating if it was. `add`, or a new standing order, has it back at once, and `remove` keeps it
+  where it is. Units on `patrol` or `guard` are never done. Setting a fire state or another state changes nothing here.
 - An order to a `group` leaves out the members that are retreating.
 - `avoid_guns` lets a client's `fight` or `attack` go ahead when it leads to a place within the gun's reach, and stops
-  all else. A unit that a person ordered is left alone until the client orders it again.
+  all else. A unit that carries out a person's order is left alone.
 - Builders stay away while armed enemies, or enemy defences seen earlier, reach the site.
 - A building that the team removes on purpose is no longer rebuilt, and an upgrade takes the place of the old one.
 
@@ -453,6 +482,7 @@ Each group in the results has:
 | `orders` | `{order: count}`, `none` included |
 | `join_from`, `join_kind` | Present when factories feed the group |
 | `standing_orders` | By kind, the fields it was given and how far it is: `retreating` (unit IDs), `gathered` and `on_the_way`, `defenders` and `fighting`, `buildings` (count) and `missing`, `under_way` with `open_spots`, `wrecks_left` or `overdue` places, `guns` known and units `held`, `built` and `building`, and `waiting_for`, why nothing happens |
+| `on_direct_orders` | How many units a direct order keeps from all this, or their IDs when `list_groups` names the group |
 
 `script` is `true` while a script commands the group.
 
@@ -476,7 +506,10 @@ What keeps a script in bounds:
 - It reads through the same queries as its client, within `CallAsTeam`, and orders only units of its group, at most 100
   orders a second. It sends its client at most 5 messages a minute.
 
-A direct order wins over a script as it does over a standing order. `retreat` goes on beside a script, and so does
+A direct order wins over a script as it does over a standing order, and the script has the unit back in the same way. The
+unit then gets the script's last order again, as one does that `add` names, with those queued behind it, because the script may have no reason to repeat
+it. That is left out when one of them is no `move`, `fight`, `patrol`, `guard` or `attack` on a unit. While all units of
+the group are away, on direct orders or retreating, the script pauses. `retreat` goes on beside a script, and so does
 `avoid_guns`, which lets the script have a unit back once it has turned round. A group with another standing order takes
 no script, and a group with a script no other standing order.
 
