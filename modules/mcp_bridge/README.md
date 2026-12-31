@@ -1,0 +1,450 @@
+# MCP bridge
+
+Lets MCP clients (LLMs, or people working through one) play teams in a match, each its own.
+
+```
+MCP client  <-- stdio -->  server  --\
+MCP client  <-- stdio -->  server  ---- TCP, 127.0.0.1 -->  widget (LuaUI)  <-->  gadget (LuaRules)
+```
+
+- The widget listens, and every MCP server connects to it. It decides which client plays which team.
+- The gadget answers queries, gives orders and sends updates. It reads through `CallAsTeam`, so the engine limits each
+  client to what its own team can see.
+- A client can play an open team, or the local player's own. A team is open when its AI in the lobby is `Inactive AI`
+  (`NullAI`), which comes with the engine and does nothing. The add-on below adds the same one, with a code, as `AI over
+  MCP`.
+- The bridge runs in every match, unless the player turns the "MCP Listener" widget off. It does nothing in replays, or when another human player is in the game. Spectators are
+  fine, so the local player can watch AIs play each other.
+- Only a widget from an archive gets `socket`; a copy in the user's `LuaUI/Widgets` does not.
+- The game knows nothing of the bridge. The engine loads this repository on top of it, as a mutator: see the
+  [main README](../../README.md#how-it-reaches-the-game).
+
+| File | Holds |
+| --- | --- |
+| `widgets/api_mcp_bridge.lua` | The widget: requests in, answers and updates out, `WG.mcpBridge` |
+| `widgets/gui_mcp_panel.lua` | The panel that shows and changes who plays which team |
+| `lobby/gui_mcp_ai_list.lua` | An add-on for the lobby, which `bar-mcp --install-lobby` copies there |
+| `lobby/picks.lua` | Which client the player picked for which team in the lobby |
+| `listener.lua` | The TCP listener, for the widget and the lobby add-on |
+| `client_setup.lua` | The settings for MCP clients that the panel and the lobby add-on show |
+| `client_names.lua` | Names for clients, for both too |
+| `client_watch.lua` | Notices the AIs that nobody plays, or whose LLM has stopped |
+| `seats.lua` | Which client plays which team |
+| `teams.lua` | Which teams may be played, their names and factions |
+| `gadgets/api_mcp_bridge.lua` | The gadget: runs methods as a team, records events, gives checked orders in synced code |
+| `gadgets/mcp_game_hooks.lua` | What the bridge needs from the game's own gadgets: missile counts and the names of AIs |
+| `queries.lua` | Read-only methods |
+| `overview.lua` | `get_overview` and `get_path` |
+| `guide.lua` | The strategy guide of `get_guide` |
+| `orders.lua` | Methods that act |
+| `groups.lua` | A client's groups of units, with `set_group` and `list_groups` |
+| `standing_orders.lua`, `standing_orders/` | The kinds of standing orders, a file for each |
+| `scripts/library.lua` | The scripts that can be run by name, with their records, kept in `LuaUI/Config/MCPScripts.json` |
+| `scripts/ready_made.lua` | The scripts that come with the game |
+| `lobby/scripts_window.lua` | The lobby's window for the library |
+| `scripts/runner.lua` | The scripts that a client writes: what they may call, and when they run |
+| `scripts/sandbox.lua` | Runs one script, cut off from the rest of the game |
+| `order_names.lua` | What a unit is doing, in the names of `give_orders` |
+| `order_message.lua` | An order on its way from unsynced to synced code |
+| `game_speed.lua` | `set_game_speed`, which the widget runs itself |
+| `unit_kinds.lua` | Sorts unit types into kinds, and tells which need orders |
+| `build_places.lua` | Finds the nearest legal place for a building |
+| `build_sites.lua` | Where buildings are queued, so that new ones do not cancel them |
+| `enemy_memory.lua` | The enemy buildings that a team saw and cannot see now |
+| `missiles.lua` | The units that build and keep missiles, and the anti-nukes that cover a place |
+| `missile_flights.lua` | Follows each missile from its launch to where it ends, for the events |
+| `codes.lua` | The codes with which clients join |
+| `instructions.lua` | What each client is for, as the player wrote it |
+| `areas.lua` | Gathers units and features into areas |
+| `factory_exits.lua` | Finds factories with a unit that does not get out |
+| `updates.lua` | When an update is sent, and the events it carries |
+
+## Who plays what
+
+A client that connects gets, in this order: the team it had earlier in this match, if that is free; the team that the
+player chose it for in the lobby; the free open team with the lowest ID that was not chosen for another client; or, in a
+match without open teams, the local player's own team. Otherwise it waits without a team. A client with `own_team` in its
+`hello` helps the player: it gets a team chosen for it, or the local player's own team, or none. The player can also
+choose in the lobby who helps them, and then nobody else gets their team by itself.
+The player changes this in the panel at any time. A client plays one team at most, and a team has one client at most. A
+team whose client leaves stands idle until another takes it.
+
+### In the lobby
+
+The lobby add-on listens on the same port while no match runs, and greets clients as a match does, with a `seat` that has
+no team. It gives the player and each AI over MCP a code of their own, of four digits, shown on their rows. A
+client that joins with a code sends it as its `client_key`, so the code alone says which team is its. A
+client without one gets no place in the lobby, and is told to ask the player for a code.
+
+The player's own row has a code only while help is turned on, in the setup window behind the cog on the Add AI screen. That
+is the engine setting `MCPPlayerHelp`, 0 unless the player turns it on. While it is off, no chat gets the player's team by
+itself, in the lobby or in the match.
+
+An AI over MCP is a `NullAI` with the option `mcp_client`, which holds the code;
+the match reads it with `Spring.GetAIInfo`. As the match starts, the one for the player's own team goes into the option
+`mcp_player_client`, which is `none` if the player wants no help. It is no option for players to set, so `modoptions.lua`
+does not list it. In the match, the panel shows the codes of the teams that nobody plays, and they still work.
+
+A client has one place at most, as an AI or as the helper. A code is for one client: the add-on rejects a second one while
+the first is connected, and the player can ask for a new code, which ends the old one. An AI that was cloned in the lobby
+becomes an "AI over MCP" with a code of its own.
+
+Each place has instructions that say how its client should behave. `instructions.lua` has the defaults: a helper carries out
+the player's orders and nothing more, and an AI plays to win by itself. The player edits them in the lobby. The text for
+the helper and the one for every AI are engine settings (`MCPPlayerInstructions1` and `MCPAiInstructions1`, and further
+numbers for longer texts), so they also hold in matches without the add-on. An AI with a text of its own has it, encoded, in
+its option `mcp_instructions`.
+
+The client hears of its place at once, in a `seat` with `lobby`, and again when the place, the map or the players change.
+A `seat` without `lobby` says that the player took the place away.
+
+### `WG.mcpBridge`
+
+For the panel. It exists while the widget runs.
+
+| Function | Result |
+| --- | --- |
+| `GetVersion()` | A number that changes whenever any result below would |
+| `GetStatus()` | `{ listening = boolean, port = integer, problem = string? }` |
+| `GetTeams()` | A list by team ID: `teamID`, `name`, `isOwn` (boolean), `clientID` (nil while nobody plays it), `code` (nil if the lobby gave none), `warning` (nil while all is well) |
+| `GetClients()` | A list by client ID: `clientID` (integer), `name` (unique, such as `claude-code 2`), `teamID` (nil while waiting) |
+| `Assign(teamID, clientID)` | Gives the team to the client, taking each from its present partner. With nil for `clientID`, frees the team |
+
+A `warning` says why an AI over MCP is not being played, for the panel to show: `missing` when it has had no client for 20
+seconds of the match, `silent` when the LLM of its client has made no call for 30 seconds since the start or since it got the
+team, and `quiet` when it made none for 90 seconds later on. The seconds are real ones. An Inactive AI and the player's own
+team get none, because they need no LLM.
+
+## Protocol, version 2
+
+UTF-8 JSON, one object per line (`\n`), at most 1 MiB per line. The widget listens on `127.0.0.1:51235`; the port is
+`BAR_MCP_PORT` for the server and the `MCPBridgePort` engine config value for the widget. Any number of servers connect
+to that one port, and each tries again every 2 seconds while there is no game.
+
+### Connecting
+
+The server speaks first. The widget answers `welcome`, or `rejected` and closes. A first line that is not a valid
+`hello` closes the connection, which also keeps web pages out: a browser can reach the port, but begins with HTTP.
+
+```json
+{"type":"hello","protocol":2,"name":"claude-code","client_key":"9f3a","reports_activity":true,"previous":{"game_id":"ab12","team_id":1}}
+{"type":"welcome","protocol":2,"game_id":"ab12","game":"Beyond All Reason","map":"Supreme Isthmus v2.1"}
+{"type":"rejected","reason":"this game speaks protocol 2, not 1"}
+```
+
+`name` is what the player sees in the lobby and the panel. `client_key` is letters and digits that stay the same while the
+server runs, by which the match knows the client chosen in the lobby, or the code that the client joined with. `own_team` is `true` for a
+client that is to help the player, and else left out. `reports_activity` is `true` for a server that sends `activity`. `previous` is the last seat the server had, left out when it had none.
+
+### Seats, widget to server
+
+Follows every `welcome`, and comes again whenever the player changes the client's team. Without `team_id`, the client
+has no team, and `reason` says why.
+
+```json
+{"type":"seat","team_id":1,"team_name":"Red","role":"ai","instructions":"You play this AI on your own..."}
+{"type":"seat","reason":"The player has not given you a team yet"}
+{"type":"seat","reason":"The player picked you to play as \"Red(1)\", on Team 2. ...","lobby":{"role":"ai","name":"Red(1)","team":2,"faction":"Random","map":"Supreme Isthmus v2.1","players":[{"name":"Player","team":1,"faction":"Armada","is_ai":false}]}}
+```
+
+`role` is `ai`, or `helper` for the player's own team, and `instructions` is what the player wants the client to do. Before a
+match they are in `lobby`, which comes only then. `team` is the side as the
+lobby numbers it. The lobby numbers no teams as the match does, so there is no `team_id` yet.
+
+Updates from before a `seat` belong to the earlier team, so the server drops the ones it still holds. An answer to a
+request sent before it may still arrive after it.
+
+### Requests, server to widget
+
+```json
+{"type":"request","id":7,"method":"get_unit","params":{"unit_id":1234}}
+{"type":"response","id":7,"ok":true,"result":{}}
+{"type":"response","id":7,"ok":false,"error":"Unit 1234 is not visible or does not exist"}
+```
+
+`id` is an integer the server picks. Answers may come in another order. Without a team, every request fails.
+
+### Activity, server to widget
+
+```json
+{"type":"activity","active":true}
+```
+
+`active` is `true` when the LLM calls a tool, `wait_for_update` included, and `false` when no call is running any more. The
+connection says nothing of that, because it lasts as long as the server does. A server that pushes updates over the
+channel sends none, because its LLM makes calls only when it has something to do.
+
+### Updates, widget to server
+
+```json
+{"type":"update","reason":"schedule","summary":{},"events":[],"dropped_events":0}
+```
+
+`reason` is `schedule` or `event`. `summary` is the `get_summary` result. `events` holds everything since the previous
+update, oldest first, capped at 200; `dropped_events` counts what the cap discarded.
+
+An update is sent when `interval_seconds` of game time have passed, or when an event named in `wake_on` happens and
+`min_gap_seconds` have passed since the last update. A paused game sends none, except for `game_over`.
+
+Every event has `event`, `frame`, and `time` (game seconds). Events in
+the same area merge until they are sent, and `count` says how many there were.
+
+| `event` | Further fields |
+| --- | --- |
+| `game_start` | |
+| `game_over` | `won` (boolean) |
+| `unit_finished` | `unit_id`, `name`, `x`, `z` |
+| `unit_destroyed` | `unit_id`, `name`, `x`, `z`, `count`, `attackers`, `unknown_attacker`: one of the team's own. Left out for those that the team reclaimed, cancelled, left unfinished until they decayed, or replaced with an upgrade |
+| `unit_idle` | `unit_id`, `name`, `x`, `z`: a builder or factory with an empty queue. Left out if it has orders again |
+| `factory_blocked` | `unit_id`, `name`, `x`, `z`, `blocked_by` (`unit_id`, `name`): a unit has stood in the factory for 10 seconds. Sent once for each such unit |
+| `under_attack` | `x`, `z`, `count`, `names`, `attackers`, `unknown_attacker`: own units damaged near a point |
+| `enemy_spotted` | `unit_id`, `name`, `x`, `z`, `count`: not one that was in sight less than 3 minutes before, and a building only once |
+| `enemy_destroyed` | `unit_id`, `name`, `x`, `z`, `count`: only when the team could see it |
+| `resource_low` | `resource`: `metal` or `energy` has run out |
+| `resource_full` | `resource`: storage is full and income is wasted |
+| `standing_order_fired` | `group`, `order` (its kind), `count`, `names`, `x`, `z`: units that a standing order set in motion, such as those that retreat or buildings to be replaced |
+| `standing_order_ended` | `group`, `order`, `reason` |
+| `group_empty` | `group`: its last unit is gone, and no factory feeds it. Its standing orders stay |
+| `script_message` | `group`, `script`, `text`: what a script tells |
+| `script_failed` | `group`, `script`, `error`, with the line: the script has stopped |
+| `script_ended` | `group`, `script`, `problem` as in `list_scripts`: the script has reached its end |
+| `missile_ready` | `unit_id`, `name`, `ready` (count): a unit has built a missile that is launched by order |
+| `missile_launched` | `unit_id`, `name`, `target_x`, `target_z`, `ready` (those left) |
+| `missile_result` | `unit_id`, `name`, `result` (`landed` or `intercepted`), `x`, `z` where it ended, `destroyed` (`{name: count}`, what the team saw it destroy) |
+| `enemy_nuke_launched` | `count`. No place, as the game tells the player only of the launch. Goes around `min_gap_seconds`, like `missile_result` |
+| `enemy_nuke_result` | `result`, `x`, `z`, `destroyed`: only when the team saw where it ended |
+
+`attackers` lists up to 10 enemies that did it, each with `unit_id`, `name`, `x` and `z`, and is left out when there are
+none. It names only those that the team sees at that moment, or remembers as buildings; `unknown_attacker` is `true` when
+there were others.
+
+The server shortens updates for the LLM: see its [README](../../server/README.md#updates).
+
+Defaults: `interval_seconds` 60, `min_gap_seconds` 20, `wake_on` `game_start`, `game_over`, `under_attack`,
+`unit_idle`, `unit_destroyed`, `factory_blocked`, `standing_order_ended`, `group_empty`, and the script, missile and nuke events. An `under_attack` that hit only unarmed buildings and economy wakes from
+its third hit on.
+
+## Methods
+
+Positions are `x` and `z` in elmos, from the north-west corner. `name` is a unit's internal name (`armcom`), and
+`title` its display name. An omitted optional value is absent, never `null`. Lists that hit `limit` set `truncated`.
+Positions are rounded to whole elmos,
+and other non-integers to at most 2 decimals.
+
+A unit has one `kind`: `factory`; `economy`, a building that makes energy or metal; `builder`, commanders and
+construction turrets included; `combat`, anything else that is armed or moves; or `building`, the rest. Construction
+turrets find their own work, so they are never reported idle.
+
+### Queries
+
+| Method | Params | Result |
+| --- | --- | --- |
+| `get_summary` | | `frame`, `time`, `paused`, `speed`, `started`, `over`, `team_id`, `faction`, `metal` and `energy` (each `current`, `storage`, `income`, `expense`, `pull`), `own_units` (`{name: count}`), `under_construction` (count), `idle_builders` and `idle_factories` (unit ID lists), `visible_enemies` (`{name: count}`, with radar contacts under `unknown`), `remembered_enemies` (`{name: count}`, buildings seen earlier and not visible now), `wind`, `missiles` (`{name: count}` of those ready in the team's launchers and anti-nukes, absent without any) |
+| `get_guide` | | `win_condition` of this match, `guide` (text), `siege_ranges` (the team's own) and `enemy_defence_ranges` (each `{name: range}`, absent while the faction is unknown) |
+| `get_map` | | `name`, `width`, `height`, `min_ground`, `max_ground`, `water` (boolean), `wind_min`, `wind_max`, `tidal`, `start_position` (`x`, `z`), `metal_map` (true where metal is everywhere, and `metal_spots` is empty), `metal_spots` and `geo_spots` (each `[x, z]` pairs under `free`, `own`, `ally` or `enemy`, by who holds the spot; an empty one is absent) |
+| `get_overview` | | `cell` (elmos), `terrain` and `enemies`, as [below](#the-overview) |
+| `get_path` | `unit_id` (own), `x`, `z` | `reachable`, `length` (elmos), `seconds` at full speed, `waypoints` (up to 6 `[x, z]`, the last where the path ends, which is short of `x`, `z` when that is not reachable), `guns` (`{name: count}` of the known enemy buildings whose range the path enters). Only `reachable` when no path was found. Aircraft fly straight, and get no `guns` |
+| `list_teams` | | `teams`: `team_id`, `ally_team_id`, `relation` (`self`, `ally`, `enemy`), `faction`, `is_ai`, `dead`, `name` |
+| `list_units` | `scope` (`own`, `ally`, `enemy`; default `own`), `kind` (`builder`, `factory`, `combat`, `building`, `economy`), `name`, `x`, `z`, `radius`, `detail` (`areas`, `ids`, `units`; default `areas`), `limit` (of areas or units; default 100, max 500) | `areas` or `units`, as [below](#lists-of-units); `total` (units), `truncated` |
+| `get_unit` | `unit_id` | A row of `units` plus `title`, `max_health`, `orders` (`command`, target or position), `build_options` (names), `fire_state`, `move_state`, `repeat`, `missiles`, as far as the team may see |
+| `get_unit_type` | `name` | `name`, `title`, `description`, `metal_cost`, `energy_cost`, `build_time`, `health`, `speed`, `sight`, `radar`, `build_power`, `build_range`, `metal_make`, `energy_make`, `max_range`, `dps` (without D-guns and paralyzers), `targets_air` (boolean), `missile` (`metal_cost`, `energy_cost`, `seconds`, `limit`, `launch_with`, `anti_nuke_range`), `kind`, `tech_level`, `footprint` (`x`, `z`), `build_options` |
+| `list_build_options` | `unit_id` | `options`: `name`, `title`, `kind`, `metal_cost`, `energy_cost`, `tech_level` |
+| `find_build_position` | `name`, `x`, `z`, `radius` (default 600, max 2000), `facing` (0 to 3, default 0) | `x`, `z`, `facing` of the nearest legal position that overlaps no building your builders have queued. Extractors go to the nearest free spot |
+| `list_groups` | `group` | `groups`, as [below](#groups-and-standing-orders); only the named one, with unit IDs, when `group` is given |
+| `list_scripts` | `name` | With `name`: the `name`, `description` and `code` of that script. Without: `library`: `name`, `description`, `record` (`matches`, `won`, `lost`, `failed_runs`, `metal_destroyed`, `metal_lost`), missing if never used. `may_write` (boolean). `running`: `group`, `script`, `units` (how many it may command now), `seconds` since its start, `slowest_ms` in one frame, and `problem`, why its last failed order failed |
+| `list_features` | `x`, `z`, `radius`, `detail` (`areas`, `features`; default `areas`), `limit` (of areas or features; default 50, max 500) | `areas`: `x`, `z` and `radius` of a circle around the features, `count`, `metal`, `energy`, `wrecks` (`{name: count}` of the units that can be resurrected). Or `features`: `feature_id`, `name`, `x`, `z`, `metal`, `energy`, `resurrectable` (unit name). `total` (features), `truncated` |
+
+#### The strategy guide
+
+An LLM reads `get_guide` once, but keeps it in its context for the whole match, so the result stays under 3600 characters
+(about 900 tokens). Names of units are those of the team's own faction. How the match is won, unit ranges and the advice on
+wind come from the running game.
+
+The rest is in `guide.lua`. It rests on the game's unit files and on the official guides to
+[starting](https://www.beyondallreason.info/guide/how-to-start-manage-your-economy),
+[economy](https://www.beyondallreason.info/guide/in-depth-look-at-economy),
+[advanced mechanics](https://www.beyondallreason.info/guide/important-knowledge-on-advanced-mechanics) and
+[air](https://www.beyondallreason.info/guide/basics-of-air-warfare). The targets by time are approximate. The one for 10
+minutes is the official guide's condition for tech 2; the timing of strong players and the one for 20 minutes come from a
+[community playbook](https://bar-for-new-players.pages.dev/standard-playbook.html). The ones for 5 and 30 minutes are
+estimates without a source.
+
+### Orders
+
+| Method | Params | Result |
+| --- | --- | --- |
+| `give_orders` | `orders`, a list of up to 100 | `results`, one per order in the same sequence: `ok`, `units` (count), `error`, `skipped`, the IDs that are dead or not the team's, `retreating`, how many of a `group` were left out, and `places` of a `build` order, the `[x, z]` of each building |
+| `set_group` | `group`, `add`, `remove`, `join_from`, `join_kind`, `retreat`, `attack_when_gathered`, `defend`, `scout`, `avoid_guns`, `balance_economy`, `rebuild`, `claim_metal`, `reclaim`, `cancel`, `disband` | The group, as [below](#groups-and-standing-orders), and `skipped` for the IDs in `add` that are dead or not the team's |
+| `run_script` | `group`, `name`, `code` (Lua, up to 16000 characters; without it, the script `name` of the library runs), `description`, `args` (an object) | `group`, `script`, `not_saved` (why, if the library could not keep it), `state` (`running` or `ended`), `problem`. An error, with the line, when the script fails before its first pause. See [below](#scripts) |
+| `stop_script` | `group` | `group`, `state` (`stopped`) |
+| `set_updates` | `interval_seconds` (5 to 600), `min_gap_seconds` (1 to 120), `wake_on` (event names); each optional | The settings now in force |
+| `set_game_speed` | `speed` (0.1 to 20), `paused` (boolean); each optional | `requested`, the params as applied. Refused while more than one client has a team, or the client plays another team than the local player's while that player is in the game |
+
+An order is `{"unit_ids": [..], "command": "..", "queue": false}` plus the fields its command needs. `group`, a name,
+can stand in place of `unit_ids`. `queue: true`
+appends to the queue; otherwise the order replaces it. As in the game, queueing an order the unit already has cancels
+that order. Units that are dead or not the team's are skipped, and the order fails only when no other is left.
+
+| `command` | Fields |
+| --- | --- |
+| `move`, `fight`, `patrol` | `x`, `z` |
+| `attack` | `target_id`, or `x`, `z` |
+| `guard`, `load`, `capture` | `target_id` |
+| `repair` | `target_id`, or `x`, `z`, `radius` |
+| `reclaim` | `target_id`, `feature_id`, or `x`, `z`, `radius` |
+| `resurrect` | `feature_id`, or `x`, `z`, `radius` |
+| `unload` | `x`, `z`, `radius` (default 100) |
+| `build` | `name`, `x`, `z`, `facing` (default 0), `count` (default 1, max 20), `radius` (default 600, max 2000). Each building goes to the nearest legal place within `radius`, as `find_build_position` gives it. With `count` the units build one after another, and fewer when no more fit |
+| `produce` | `name`, `count` (default 1, max 100), `first` (default false): factories. Appended, or with `first` put behind the unit under construction and made once |
+| `dgun` | `target_id`, or `x`, `z`. Refused for units without such a weapon |
+| `stockpile` | `count`, from 0 to the limit of the unit type: how many missiles each unit keeps. As a state, it leaves the queue alone |
+| `stop` | A factory clears its production queue, and finishes the unit under construction |
+| `wait` | `enabled` (default true): false carries on. As a state, it leaves the queue alone |
+| `self_destruct` | Given again, it cancels the countdown |
+| `fire_state` | `state`: `hold_fire`, `return_fire`, `fire_at_will` |
+| `move_state` | `state`: `hold_position`, `maneuver`, `roam` |
+| `repeat`, `on_off`, `cloak` | `enabled` (boolean) |
+
+### Missiles
+
+Some units build missiles one by one and keep them: nukes, EMP and Juno missiles, and anti-nuke rockets. The game keeps
+building them up to a number wanted, which starts at the unit's limit and which `stockpile` changes. `missiles` of
+`get_unit` has `ready`, `wanted`, `limit`, `progress` of the next one (0 to 1) and `launch_with`, the command that launches
+one: `attack` for a silo, `dgun` for a unit that has other guns too, absent when none is needed. Drones are left out.
+
+An order to launch waits until a missile is ready. Its result has `launch`: `ready`, `next_progress` when none is, and for
+a nuke `covered_by`, `{name: count}` of the enemy anti-nukes that the team sees or remembers within reach of the target.
+
+An anti-nuke shows in the end of the missile: one that ends more than 200 elmos over the ground was intercepted.
+
+### The overview
+
+`terrain` and `enemies` are grids: a list of rows from north to south, each a string with one character per cell from west
+to east. A cell is a square of `cell` elmos, which gives at most 16 along the map's longer side.
+
+| Grid | Character | Meaning |
+| --- | --- | --- |
+| `terrain` | `.` | Mostly ground that tanks can cross |
+| | `^` | Mostly too steep for tanks. Bots and all-terrain units may still get through |
+| | `~` | Mostly too deep for them |
+| `enemies` | `1` to `9` | This many known enemy buildings can hit the cell's centre, or stand in the cell and are armed; 9 stands for more too |
+| | `b` | Unarmed enemy buildings |
+| | `.` | None known |
+
+`enemies` holds the buildings that the team sees or remembers, and is absent when there are none. Buildings that hit only
+aircraft, or whose weapon must be stocked, such as a missile silo, count as unarmed. The path comes from the game's own path
+finder, as for a player's order.
+
+### Lists of units
+
+By default `list_units` gathers units within about 1000 elmos into areas, the largest first, or the nearest first when
+`x`, `z` and `radius` are given:
+
+| Field of an area | Meaning |
+| --- | --- |
+| `x`, `z` | The centre of its units |
+| `units` | `{name: count}`, with radar contacts under `unknown`. Own factories and mobile units have a list of unit IDs instead of the count, and with `detail` `ids` every unit does |
+| `orders` | `{order: count}` for own finished factories and mobile units, `none` included |
+| `unfinished` | `{name: count}` of the units under construction, which `units` includes |
+| `health` | The mean, 0 to 1, left out when it rounds to 1 |
+| `remembered` | Like `units`, for the enemy buildings that the team saw earlier and cannot see now |
+
+`remembered_armed`, next to `areas`, is `{name: {max_range, places}}` for the armed ones of those buildings. Each place
+is `[x, z, last_seen]`, the last in game seconds.
+
+With `detail` `units`, each unit is a row in `units`: `unit_id`, `name`, `team_id` (left out for own units), `x`, `z`,
+`health` (0 to 1, left out at full health), `build_progress` when unfinished, and `order` (current command, own units
+only). An enemy known only from radar has `radar: true` and no `name`. A remembered building has `unit_id`, `name`, `x`,
+`z`, `max_range` when it is armed, and `last_seen`.
+
+A remembered building stays listed until the team sees its place without it, so it may have been destroyed. The memory
+begins when a client first gets the team.
+
+### Groups and standing orders
+
+An LLM takes many seconds for each step, so it leaves to the game what must happen at once. It names a group of its
+units and gives the group standing orders, which the gadget carries out about once a second. They act for the client's
+team only, know only what that team can see, and give orders as `give_orders` does. Each file in `standing_orders/`
+has one kind:
+
+| Standing order | Fields | What the group does |
+| --- | --- | --- |
+| `retreat` | `x`, `z`, `below` (default 0.3), `until` (default 0.9) | A member whose health falls under `below` moves to the place, and rejoins the others at `until` |
+| `attack_when_gathered` | `count`, `x`, `z`, `target_x`, `target_z`, `repeat` (default false) | The members gather. Once `count` are there, all of these fight their way to the target. Ends then, unless it repeats |
+| `defend` | `x`, `z`, `radius` (max 5000), `help_radius` | The members wait at the place, and fight visible enemies within the radius. With `help_radius`, they also go to a constructor or commander of the team that an enemy hits within that distance of the place. Of several such groups the nearest goes |
+| `scout` | `x`, `z`, `radius` (all three left out: the whole map), `every` (30 to 3600 seconds, default 120) | Each member goes to the nearest place that was out of sight for that long and that no other goes to, and home when none is left. Where a scout is lost, none goes for 5 minutes |
+| `avoid_guns` | `min_range` (default 800, max 2500) | Members that do not fly stop 150 elmos before the reach of a known enemy defence with at least that range, and wait where they last were safe. Guns that reach further than 2500 are ignored, because they reach most of the map |
+| `balance_economy` | `x`, `z`, `radius` (max 2000), `power` and `build_power` (buildings; at least one), `limit` (default 10, max 100) | Idle builders put up `power` when energy would run out within 30 seconds, and `build_power` when metal is above 60% of storage and rising. One building at a time, with all of them on it. Ends at the limit, or when no place is left |
+| `rebuild` | `unit_ids` (buildings) | Idle builders replace these buildings when they are destroyed. Given again, it adds buildings |
+| `claim_metal` | `name` (an extractor), `x`, `z`, `radius` | Idle builders put extractors on the free metal spots within the radius |
+| `reclaim` | `x`, `z`, `radius` | Idle builders reclaim features with metal within the radius, up to 5 in a trip, unless the metal storage is almost full |
+
+A group has one standing order of each kind, and only one of `defend`, `attack_when_gathered` and `scout`. Builders look
+for work in the order `balance_economy`, `rebuild`, `claim_metal`, `reclaim`. `cancel` takes a list
+of kinds. A unit is in one group at most, and adding it to another moves it. `join_from` lists factories whose new units
+of `join_kind` (`combat`, the default, or `builder`) join by themselves. A call with an error changes nothing.
+
+Who goes first:
+
+- A direct order, from the client or from a person who shares the team, wins over standing orders. The unit no longer
+  gathers, defends or scouts until `add` names it again, and one that was retreating does not retreat again before it has
+  recovered. Setting a fire state or another state changes nothing here.
+- An order to a `group` leaves out the members that are retreating.
+- `avoid_guns` lets a client's `fight` or `attack` go ahead when it leads to a place within the gun's reach, and stops
+  all else. A unit that a person ordered is left alone until the client orders it again.
+- Builders stay away while armed enemies, or enemy defences seen earlier, reach the site.
+- A building that the team removes on purpose is no longer rebuilt, and an upgrade takes the place of the old one.
+
+Idle builders with such work are not reported idle, except for `claim_metal` when no spot is left to claim. Scouting
+itself is not reported: what the scouts find comes as `enemy_spotted`.
+
+Each group in the results has:
+
+| Field | Meaning |
+| --- | --- |
+| `group` | Its name |
+| `units` | `{name: count}`, or lists of unit IDs when `list_groups` names the group |
+| `x`, `z`, `health` | The centre and the mean health of its units. `health` is 0 to 1, left out when it rounds to 1 |
+| `orders` | `{order: count}`, `none` included |
+| `join_from`, `join_kind` | Present when factories feed the group |
+| `standing_orders` | By kind, the fields it was given and how far it is: `retreating` (unit IDs), `gathered` and `on_the_way`, `defenders` and `fighting`, `buildings` (count) and `missing`, `under_way` with `open_spots`, `wrecks_left` or `overdue` places, `guns` known and units `held`, `built` and `building`, and `waiting_for`, why nothing happens |
+
+`script` is `true` while a script commands the group.
+
+Groups belong to the client's seat. They last until the client leaves the team, and survive a reload of LuaUI.
+
+### Scripts
+
+For what no standing order does, a client runs a script in Lua for one of its groups: one of the library, or its own. The description of
+`run_script` in the server's `tools.py` tells the LLM what a script may call. Scripts last as long as groups do.
+
+What keeps a script in bounds:
+
+- It is a coroutine with an environment of its own, which has no files, engine, `require`, `loadstring`, metatables or
+  `pcall`. Tables pass between it and the game as copies.
+- It stops with an error after 500000 instructions or 16 MiB between two pauses. A debug hook counts them. It cannot
+  interrupt a C function, so string patterns, `rep` and `table.concat` are missing, and text methods such as `("a"):rep`
+  are replaced while a script runs.
+- It pauses until the next frame when a call to the game ends more than 1 ms after its turn began. The scripts of all teams
+  share 2 ms in a frame, and those left over go first in the next.
+- It reads through the same queries as its client, within `CallAsTeam`, and orders only units of its group, at most 100
+  orders a second. It sends its client at most 5 messages a minute.
+
+A direct order wins over a script as it does over a standing order. `retreat` goes on beside a script, and so does
+`avoid_guns`, which lets the script have a unit back once it has turned round. A group with another standing order takes
+no script, and a group with a script no other standing order.
+
+The player can keep clients from writing scripts, with a button in the panel: the engine setting `MCPNewScripts`, 0 for no.
+Scripts that run already go on, and those of the library can still be run.
+
+The library keeps every script that a client runs, once its code compiles, with up to 60 of them; then the client's script
+unused for longest makes room. A script has a record: the matches it ran in and how they ended, the metal in what its units
+destroyed, as far as the team saw, and in the units it lost. The match and the lobby share the file, so each reads it anew
+for every change. The player can edit, rename, delete and turn off scripts in the lobby, and do the last two in the panel.
+A client cannot replace a script of the game or of the player, nor use one that is turned off.
+
+The panel shows the scripts that run for the player's allies, not for enemies, and can stop them.
+
+## Text from the game
+
+Player and map names come from other people. The server passes them on as data and tells the LLM so.

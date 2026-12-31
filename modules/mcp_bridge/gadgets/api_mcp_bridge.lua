@@ -1,0 +1,756 @@
+local gadget = gadget ---@type Gadget
+
+function gadget:GetInfo()
+	return {
+		name = "MCP Bridge",
+		desc = "Shows MCP clients the game as their team sees it, and gives their orders",
+		author = "Chris",
+		date = "December 2026",
+		license = "GNU GPL, v2 or later",
+		layer = 0,
+		enabled = true,
+	}
+end
+
+local Missiles = require("modules/mcp_bridge/missiles")
+local OrderMessage = require("modules/mcp_bridge/order_message")
+local Teams = require("modules/mcp_bridge/teams")
+local isStateCommand = require("common/stateCommandIDs")
+
+if gadgetHandler:IsSyncedCode() then
+	---@param unitID UnitID
+	---@return boolean
+	local function isWaiting(unitID)
+		-- a factory keeps its wait in its build queue, and any other unit gives nil for that
+		local queue = Spring.GetFactoryCommands(unitID, 1)
+		if queue then
+			return queue[1] ~= nil and queue[1].id == CMD.WAIT
+		end
+		return Spring.GetUnitCurrentCommand(unitID) == CMD.WAIT
+	end
+
+	function gadget:RecvLuaMsg(message, playerID)
+		local order = OrderMessage.Decode(message)
+		if not order then
+			return false
+		end
+		if Teams.MayPlay(playerID, order.teamID) then
+			local wait
+			if order.commandID == CMD.WAIT then
+				wait, order.params = order.params[1] == 1, {}
+			end
+			local unitIDs = {}
+			local isStockpile = order.commandID == CMD.STOCKPILE
+			for _, unitID in ipairs(order.unitIDs) do
+				if isStockpile then
+					if Spring.GetUnitTeam(unitID) == order.teamID and order.params[1] then
+						GG.McpSetStockpileTarget(unitID, order.params[1])
+					end
+				elseif Spring.GetUnitTeam(unitID) == order.teamID and (wait == nil or isWaiting(unitID) ~= wait) then
+					unitIDs[#unitIDs + 1] = unitID
+				end
+			end
+			if unitIDs[1] then
+				Spring.GiveOrderToUnitArray(unitIDs, order.commandID, order.params, order.options)
+			end
+		end
+		return true
+	end
+
+	local isTracked = {} ---@type table<WeaponDefID, boolean>
+	for unitDefID in pairs(UnitDefs) do
+		local missile = Missiles.Get(unitDefID)
+		if missile and missile.launchWith then
+			isTracked[missile.weaponDefID] = true
+		end
+	end
+
+	function gadget:Initialize()
+		for weaponDefID in pairs(isTracked) do
+			gadgetHandler:RegisterProjectile(weaponDefID)
+		end
+	end
+
+	function gadget:ProjectileCreated(projectileID, ownerID, weaponDefID)
+		local ownerDefID = isTracked[weaponDefID] and ownerID and Spring.GetUnitDefID(ownerID)
+		if ownerDefID then
+			local x, z
+			local targetType, target = Spring.GetProjectileTarget(projectileID)
+			if type(target) == "table" then
+				x, z = target[1], target[3]
+			elseif targetType == string.byte("u") then
+				x, _, z = Spring.GetUnitPosition(target)
+			end
+			SendToUnsynced("mcpMissileLaunched", projectileID, ownerID, ownerDefID, Spring.GetUnitTeam(ownerID), x, z)
+		end
+	end
+
+	function gadget:ProjectileDestroyed(projectileID, _, weaponDefID)
+		if isTracked[weaponDefID] then
+			SendToUnsynced("mcpMissileEnded", projectileID, Spring.GetProjectilePosition(projectileID))
+		end
+	end
+	return
+end
+
+local EnemyMemory = require("modules/mcp_bridge/enemy_memory")
+local FactoryExits = require("modules/mcp_bridge/factory_exits")
+local Flights = require("modules/mcp_bridge/missile_flights")
+local Groups = require("modules/mcp_bridge/groups")
+local Orders = require("modules/mcp_bridge/orders")
+local Queries = require("modules/mcp_bridge/queries")
+local Scripts = require("modules/mcp_bridge/scripts/runner")
+local UnitIdleStates = require("modules/unit_idle_states")
+local UnitKinds = require("modules/mcp_bridge/unit_kinds")
+local Updates = require("modules/mcp_bridge/updates")
+
+local GAME_SPEED = Game.gameSpeed
+local GAIA_TEAM_ID = Spring.GetGaiaTeamID()
+local RESOURCES = { "metal", "energy" }
+
+-- An enemy that comes back into sight sooner than this is not news.
+local RESPOTTED_AFTER = 180 * GAME_SPEED
+
+-- Ways in which the team's own units go that are no loss: it reclaimed or cancelled them, left them unfinished, or built
+-- a better one in their place, for which Lua code removes the old one.
+local PLANNED_DEATHS = {}
+for _, name in ipairs({ "Reclaimed", "ConstructionDecay", "FactoryCancel", "KilledByLua" }) do
+	PLANNED_DEATHS[Game.envDamageTypes[name]] = true
+end
+
+local SCRIPT_MILLISECONDS = 2 -- for the scripts of all teams, in one frame
+local MAY_WRITE_SETTING = "MCPNewScripts" -- 0 keeps clients from writing scripts
+
+local MINOR_KINDS = { economy = true, building = true }
+
+-- In force only while a client has a team, because most games have none.
+local EVENT_CALLINS = {
+	"GameFrame",
+	"GameStart",
+	"GameOver",
+	"TeamDied",
+	"UnitFinished",
+	"UnitFromFactory",
+	"UnitCommand",
+	"UnitDestroyed",
+	"UnitDamaged",
+	"UnitEnteredLos",
+	"StockpileChanged",
+}
+
+---@class McpTeamView
+---@field seat McpSeat
+---@field allyTeamID AllyteamID
+---@field access table what CallAsTeam grants
+---@field updates McpUpdates
+---@field factoryExits McpFactoryExits
+---@field groups McpGroups
+---@field scripts McpScripts
+---@field wasIdle table<UnitID, boolean>
+---@field lastSpotted table<UnitID, integer> frame at which an enemy last came into sight
+---@field isGameOverSent boolean
+---@field lastError string? logged already
+
+local views = {} ---@type table<TeamID, McpTeamView>
+local isRecording = false
+local flights = Flights.new()
+-- LuaUI and its seats come back after a reload, and nobody would tell the clients that their groups and scripts are gone.
+local viewsBeforeReload = {} ---@type table<TeamID, McpTeamView>
+
+local workerDefIDs = {} ---@type UnitDefID[] builders and factories
+for unitDefID in pairs(UnitDefs) do
+	if UnitKinds.NeedsOrders(unitDefID) then
+		workerDefIDs[#workerDefIDs + 1] = unitDefID
+	end
+end
+
+local function isIdle(unitID)
+	local unitDefID = Spring.GetUnitDefID(unitID)
+	return unitDefID ~= nil and not Spring.GetUnitIsDead(unitID) and UnitIdleStates.IsIdle(unitID, unitDefID)
+end
+
+---@param teamID TeamID
+---@param groups McpGroups
+---@return table
+local function getSummary(teamID, groups)
+	local summary = Queries.get_summary(teamID, {}) --[[@as table]]
+	summary.idle_builders = table.filterArray(summary.idle_builders, function(unitID)
+		return not groups:isStandingBy(unitID)
+	end)
+	return summary
+end
+
+---@param teamID TeamID
+---@return boolean
+local function isEnemyOf(teamID, otherTeamID)
+	return otherTeamID ~= GAIA_TEAM_ID and not Spring.AreTeamsAllied(otherTeamID, teamID)
+end
+
+---To be called as the team.
+---@param teamID TeamID
+local function rememberVisible(teamID)
+	for _, unitID in ipairs(Spring.GetAllUnits()) do
+		local unitTeamID = Spring.GetUnitTeam(unitID)
+		if unitTeamID and isEnemyOf(teamID, unitTeamID) then
+			EnemyMemory.See(teamID, unitID)
+		end
+	end
+end
+
+local library = { ---@type McpScriptsLibrary
+	get = function(name)
+		return Script.LuaUI.McpGetScript(name)
+	end,
+	checkSave = function(name, code)
+		return Script.LuaUI.McpCheckScript(name, code)
+	end,
+	save = function(name, description, code)
+		return Script.LuaUI.McpSaveScript(name, description, code)
+	end,
+	addRecords = function(changes)
+		if Script.LuaUI("McpRecordScripts") then
+			Script.LuaUI.McpRecordScripts(changes)
+		end
+	end,
+}
+
+---@param seat McpSeat
+---@return McpTeamView
+local function newView(seat)
+	local teamID = seat.teamID
+	local updates ---@type McpUpdates
+	local earlier = viewsBeforeReload[teamID] or {}
+	local groups = earlier.groups or Groups.new(teamID)
+	local function record(event)
+		local frame = Spring.GetGameFrame() -- it returns a second value, which `record` must not get
+		updates:record(event, frame)
+	end
+	groups:connect({ isIdle = isIdle, record = record })
+	local scripts = earlier.scripts or Scripts.new(teamID, groups, library)
+	scripts:connect(record)
+	updates = Updates.new({
+		getSummary = function()
+			return getSummary(teamID, groups)
+		end,
+		isIdle = function(unitID)
+			return isIdle(unitID) and not groups:isStandingBy(unitID)
+		end,
+		send = function(message)
+			Script.LuaUI.McpDeliver(seat.clientID, message, seat.seatID)
+		end,
+	})
+	updates:restart(Spring.GetGameFrame())
+	local access = { ctrl = teamID, read = teamID, select = teamID }
+	CallAsTeam(access, rememberVisible, teamID)
+	return {
+		seat = seat,
+		allyTeamID = Spring.GetTeamAllyTeamID(teamID),
+		access = access,
+		updates = updates,
+		factoryExits = FactoryExits.new(),
+		groups = groups,
+		scripts = scripts,
+		wasIdle = {},
+		lastSpotted = {},
+		isGameOverSent = false,
+	}
+end
+
+---@param seats McpSeat[]
+local function followSeats(seats)
+	local current = {}
+	for _, seat in ipairs(seats) do
+		local view = views[seat.teamID]
+		if view and view.seat.seatID == seat.seatID then
+			current[seat.teamID] = view
+		elseif Teams.MayPlay(Spring.GetLocalPlayerID(), seat.teamID) then
+			current[seat.teamID] = newView(seat)
+		end
+	end
+	views = current
+	viewsBeforeReload = {}
+
+	local shouldRecord = next(views) ~= nil
+	if shouldRecord ~= isRecording then
+		isRecording = shouldRecord
+		for _, name in ipairs(EVENT_CALLINS) do
+			if shouldRecord then
+				gadgetHandler:UpdateCallIn(name)
+			else
+				gadgetHandler:RemoveCallIn(name)
+			end
+		end
+	end
+end
+
+local methods = {} ---@type table<string, fun(teamID: TeamID, params: table): table?, string?>
+for _, source in ipairs({ Queries, Orders }) do
+	for name, method in pairs(source) do
+		methods[name] = method
+	end
+end
+
+function methods.get_summary(teamID)
+	return getSummary(teamID, views[teamID].groups)
+end
+
+function methods.give_orders(teamID, params)
+	return Orders.give_orders(teamID, params, views[teamID].groups)
+end
+
+function methods.set_group(teamID, params)
+	return views[teamID].groups:set(params)
+end
+
+function methods.list_groups(teamID, params)
+	return views[teamID].groups:list(params)
+end
+
+---@return boolean
+local function mayWriteScripts()
+	return Spring.GetConfigInt(MAY_WRITE_SETTING, 1) ~= 0
+end
+
+function methods.run_script(teamID, params)
+	if params.code ~= nil and not mayWriteScripts() then
+		return nil,
+			"The player does not let you write scripts. You can run those that list_scripts shows, by name alone"
+	end
+	return views[teamID].scripts:run(params)
+end
+
+function methods.stop_script(teamID, params)
+	return views[teamID].scripts:stop(params)
+end
+
+function methods.list_scripts(teamID, params)
+	if params.name ~= nil then
+		local script = type(params.name) == "string" and library.get(params.name)
+		if not script or not script.isEnabled then
+			return nil, "The library has no script " .. tostring(params.name) .. " for you"
+		end
+		return { name = script.name, description = script.description, code = script.code }
+	end
+	return {
+		running = views[teamID].scripts:list(),
+		library = Script.LuaUI.McpListScripts(),
+		may_write = mayWriteScripts(),
+	}
+end
+
+function methods.set_updates(teamID, params)
+	return views[teamID].updates:configure(params)
+end
+
+---@class McpRequest
+---@field clientID integer
+---@field teamID TeamID
+---@field id integer
+---@field method string
+---@field params table
+
+---@param request McpRequest
+local function answer(request)
+	local response = { type = "response", id = request.id, ok = false }
+	local view, method = views[request.teamID], methods[request.method]
+	if not view then
+		response.error = "You may not play this team"
+	elseif not method then
+		response.error = "Unknown method: " .. request.method
+	else
+		local ran, result, err = pcall(CallAsTeam, view.access, method, request.teamID, request.params)
+		if not ran then
+			Spring.Log(gadget:GetInfo().name, LOG.ERROR, request.method .. ": " .. tostring(result))
+			response.error = "The game failed to run " .. request.method .. "; see its infolog.txt"
+		elseif result == nil then
+			response.error = err or "No result"
+		else
+			response.ok = true
+			response.result = result
+		end
+	end
+	Script.LuaUI.McpDeliver(request.clientID, response)
+end
+
+---To be called as the view's team, so that an enemy looks as it does to that team.
+---@param view McpTeamView
+---@param name string
+---@param unitID UnitID
+---@param attacker table? what the event says of who did it
+local function recordUnit(view, name, unitID, attacker)
+	local unitDefID = Spring.GetUnitDefID(unitID)
+	local x, _, z = Spring.GetUnitPosition(unitID)
+	if unitDefID and x then
+		local event = {
+			event = name,
+			unit_id = unitID,
+			name = UnitDefs[unitDefID].name,
+			x = math.floor(x),
+			z = math.floor(z),
+			attacker = attacker,
+		}
+		view.scripts:onEvent(event)
+		view.updates:record(
+			event,
+			Spring.GetGameFrame(),
+			name == "under_attack" and MINOR_KINDS[UnitKinds.GetKind(unitDefID)]
+		)
+	end
+end
+
+local function recordUnitAs(view, name, unitID)
+	CallAsTeam(view.access, recordUnit, view, name, unitID)
+end
+
+---What the team knows of an enemy that hits it: it sees the enemy, or remembers the building.
+---@param view McpTeamView
+---@param attackerID UnitID
+---@return table attacker empty for one that the team does not know
+local function describeAttacker(view, attackerID)
+	local unitDefID = Spring.GetUnitDefID(attackerID)
+	local x, _, z = Spring.GetUnitPosition(attackerID)
+	if not unitDefID or not x then
+		local memory = EnemyMemory.Get(view.seat.teamID, attackerID)
+		if not memory then
+			return {}
+		end
+		unitDefID, x, z = memory.defID, memory.x, memory.z
+	end
+	return { unit_id = attackerID, name = UnitDefs[unitDefID].name, x = math.floor(x), z = math.floor(z) }
+end
+
+---@param view McpTeamView
+---@param name string
+---@param unitID UnitID
+---@param attackerID UnitID?
+local function recordHit(view, name, unitID, attackerID)
+	recordUnit(view, name, unitID, attackerID and describeAttacker(view, attackerID))
+end
+
+-- The engine leaves out many idle units, such as finished factories and new builders.
+---@param view McpTeamView
+local function recordNewlyIdle(view)
+	local idle = {}
+	for _, unitID in ipairs(Spring.GetTeamUnitsByDefs(view.seat.teamID, workerDefIDs)) do
+		if isIdle(unitID) and not view.groups:isStandingBy(unitID) then
+			idle[unitID] = true
+			if not view.wasIdle[unitID] then
+				recordUnit(view, "unit_idle", unitID)
+			end
+		end
+	end
+	view.wasIdle = idle
+end
+
+---@param view McpTeamView
+---@param frame integer
+local function recordBlockedFactories(view, frame)
+	for _, blocked in ipairs(view.factoryExits:check(view.seat.teamID, frame)) do
+		local x, _, z = Spring.GetUnitPosition(blocked.factoryID)
+		view.updates:record({
+			event = "factory_blocked",
+			unit_id = blocked.factoryID,
+			name = UnitDefs[Spring.GetUnitDefID(blocked.factoryID)].name,
+			x = math.floor(x),
+			z = math.floor(z),
+			blocked_by = {
+				unit_id = blocked.blockerID,
+				name = UnitDefs[Spring.GetUnitDefID(blocked.blockerID)].name,
+			},
+		}, frame)
+	end
+end
+
+---@param view McpTeamView
+---@param frame integer
+local function recordNews(view, frame)
+	for _, resource in ipairs(RESOURCES) do
+		local current, storage = Spring.GetTeamResources(view.seat.teamID, resource)
+		if current and storage then
+			view.updates:checkResource(resource, current, storage, frame)
+		end
+	end
+	view.groups:tick()
+	recordNewlyIdle(view)
+	recordBlockedFactories(view, frame)
+end
+
+---Runs a step as the view's team. An error in it must not keep updates from this team or from the others.
+---@param view McpTeamView
+---@param step fun(...: any)
+---@return boolean ran
+local function try(view, step, ...)
+	local ran, err = pcall(CallAsTeam, view.access, step, ...)
+	if not ran and view.lastError ~= err then
+		view.lastError = err
+		Spring.Log(gadget:GetInfo().name, LOG.ERROR, "Team " .. view.seat.teamID .. ": " .. tostring(err))
+	end
+	return ran
+end
+
+---@param view McpTeamView
+---@param frame integer
+local function follow(view, frame)
+	try(view, recordNews, view, frame)
+	if not try(view, view.updates.tick, view.updates, frame) then
+		view.updates:clear() -- an event that cannot be sent would stop all later ones
+	end
+end
+
+---@param view McpTeamView
+---@param won boolean
+local function sendGameOver(view, won)
+	if not view.isGameOverSent then
+		view.isGameOverSent = true
+		local frame = Spring.GetGameFrame()
+		view.updates:record({ event = "game_over", won = won }, frame)
+		CallAsTeam(view.access, view.updates.send, view.updates, "event", frame)
+		view.scripts:onGameOver(won)
+	end
+end
+
+local function isEnemy(view, teamID)
+	return isEnemyOf(view.seat.teamID, teamID)
+end
+
+---@param view McpTeamView
+---@param name string
+---@param unitID UnitID
+---@param attackerID UnitID?
+---@param attackerTeam TeamID?
+local function recordHitAs(view, name, unitID, attackerID, attackerTeam)
+	local isByEnemy = attackerID and attackerTeam and isEnemy(view, attackerTeam)
+	CallAsTeam(view.access, recordHit, view, name, unitID, isByEnemy and attackerID or nil)
+end
+
+---@param view McpTeamView
+---@param unitID UnitID
+---@param name string
+---@param fields table what the event has besides the unit
+local function recordMissile(view, event, unitID, name, fields)
+	fields.event, fields.unit_id, fields.name = event, unitID, name
+	view.updates:record(fields, Spring.GetGameFrame(), false)
+end
+
+local function onMissileLaunched(_, projectileID, ownerID, ownerDefID, teamID, targetX, targetZ)
+	local flight = flights:start(projectileID, ownerID, ownerDefID, teamID, targetX, targetZ)
+	local frame = Spring.GetGameFrame()
+	for viewTeamID, view in pairs(views) do
+		if viewTeamID == teamID then
+			recordMissile(view, "missile_launched", ownerID, flight.name, {
+				target_x = flight.targetX,
+				target_z = flight.targetZ,
+				ready = Spring.GetUnitStockpile(ownerID) or 0,
+			})
+		elseif flight.isNuke and isEnemy(view, teamID) then
+			-- the game announces a launch to every enemy, but not from where or to where
+			view.updates:record({ event = "enemy_nuke_launched" }, frame)
+		end
+	end
+end
+
+local function onMissileEnded(_, projectileID, x, y, z)
+	if x then
+		flights:finish(projectileID, x, y, z, (Spring.GetGameFrame()))
+	end
+end
+
+---@param view McpTeamView
+---@param flight McpFlight
+local function recordFlightEnd(view, flight)
+	local ended = flight.ended
+	local result = {
+		result = ended.isIntercepted and "intercepted" or "landed",
+		x = ended.x,
+		z = ended.z,
+		destroyed = Flights.CountKills(flight, view.allyTeamID),
+	}
+	if view.seat.teamID == flight.teamID then
+		recordMissile(view, "missile_result", flight.ownerID, flight.name, result)
+	elseif flight.isNuke and isEnemy(view, flight.teamID) then
+		local isSeen = Spring.IsPosInLos(ended.x, ended.y, ended.z, view.allyTeamID)
+			or Spring.IsPosInAirLos(ended.x, ended.y, ended.z, view.allyTeamID)
+		if isSeen or result.destroyed then
+			result.event = "enemy_nuke_result"
+			view.updates:record(result, (Spring.GetGameFrame()))
+		end
+	end
+end
+
+function gadget:Initialize()
+	gadgetHandler:AddSyncAction("mcpMissileLaunched", onMissileLaunched)
+	gadgetHandler:AddSyncAction("mcpMissileEnded", onMissileEnded)
+	gadgetHandler:RegisterUnitCommand(CMD.ANY)
+	for _, name in ipairs(EVENT_CALLINS) do
+		gadgetHandler:RemoveCallIn(name)
+	end
+end
+
+function gadget:Update()
+	-- the widget comes and goes; without it nobody has a seat
+	if not Script.LuaUI("McpTake") then
+		if isRecording then
+			local earlier = views
+			followSeats({})
+			viewsBeforeReload = earlier
+		end
+		return
+	end
+	local seats, requests, stops = Script.LuaUI.McpTake()
+	followSeats(seats)
+	for _, stop in ipairs(stops or {}) do
+		if views[stop.teamID] then
+			views[stop.teamID].scripts:onStoppedByPlayer(stop.group)
+		end
+	end
+	for _, request in ipairs(requests) do
+		answer(request)
+	end
+end
+
+---For the player's screen.
+local function showRunningScripts()
+	local running = {}
+	for teamID, view in pairs(views) do
+		for _, script in ipairs(view.scripts:list()) do
+			script.teamID = teamID
+			running[#running + 1] = script
+		end
+	end
+	table.sort(running, function(a, b)
+		return a.teamID < b.teamID or a.teamID == b.teamID and a.group < b.group
+	end)
+	if Script.LuaUI("McpShowScripts") then
+		Script.LuaUI.McpShowScripts(running)
+	end
+end
+
+function gadget:GameFrame(frame)
+	local count = table.count(views)
+	for _, view in pairs(views) do
+		try(view, view.scripts.tick, view.scripts, frame, SCRIPT_MILLISECONDS / count)
+	end
+	if frame % GAME_SPEED == 0 then
+		for _, flight in ipairs(flights:takeEnded(frame)) do
+			for _, view in pairs(views) do
+				recordFlightEnd(view, flight)
+			end
+		end
+		for _, view in pairs(views) do
+			EnemyMemory.Refresh(view.seat.teamID, view.allyTeamID, frame)
+			follow(view, frame)
+		end
+		showRunningScripts()
+	end
+end
+
+function gadget:GameStart()
+	local frame = Spring.GetGameFrame()
+	for _, view in pairs(views) do
+		view.updates:record({ event = "game_start" }, frame)
+	end
+end
+
+function gadget:GameOver(winningAllyTeams)
+	for _, view in pairs(views) do
+		sendGameOver(view, table.contains(winningAllyTeams, view.allyTeamID))
+	end
+end
+
+function gadget:TeamDied(teamID)
+	if views[teamID] then
+		sendGameOver(views[teamID], false)
+	end
+end
+
+function gadget:UnitFinished(unitID, _, unitTeam)
+	if views[unitTeam] then
+		recordUnitAs(views[unitTeam], "unit_finished", unitID)
+	end
+end
+
+function gadget:UnitFromFactory(unitID, unitDefID, unitTeam, factoryID)
+	if views[unitTeam] then
+		views[unitTeam].groups:onProduced(unitID, unitDefID, factoryID)
+	end
+end
+
+function gadget:UnitCommand(unitID, _, unitTeam, commandID, _, _, _, _, _, isFromLua)
+	-- Synced Lua gives the orders of clients and of groups. The engine calls a person's order synced too.
+	if views[unitTeam] and not isFromLua and not isStateCommand[commandID] and commandID ~= CMD.WAIT then
+		views[unitTeam].groups:onDirectOrder({ unitID }, true)
+	end
+end
+
+function gadget:StockpileChanged(unitID, unitDefID, unitTeam, _, oldCount, newCount)
+	local missile = Missiles.Get(unitDefID)
+	if views[unitTeam] and missile and missile.launchWith and newCount > oldCount then
+		recordMissile(views[unitTeam], "missile_ready", unitID, UnitDefs[unitDefID].name, { ready = newCount })
+	end
+end
+
+---@param unitID UnitID
+---@param unitDefID UnitDefID
+---@param unitTeam TeamID
+---@param attackerTeam TeamID
+---@param weaponDefID WeaponDefID
+local function addMissileKill(unitID, unitDefID, unitTeam, attackerTeam, weaponDefID)
+	local x, _, z = Spring.GetUnitPosition(unitID)
+	local seenBy = {}
+	for _, view in pairs(views) do
+		seenBy[view.allyTeamID] = Spring.GetTeamAllyTeamID(unitTeam) == view.allyTeamID
+			or Spring.IsUnitInLos(unitID, view.allyTeamID)
+	end
+	flights:addKill(weaponDefID, attackerTeam, { name = UnitDefs[unitDefID].name, x = x, z = z, seenBy = seenBy })
+end
+
+function gadget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, _, attackerTeam, weaponDefID)
+	if attackerTeam and weaponDefID and flights:isOf(weaponDefID, attackerTeam) then
+		addMissileKill(unitID, unitDefID, unitTeam, attackerTeam, weaponDefID)
+	end
+	if views[unitTeam] then
+		local view = views[unitTeam]
+		-- what an enemy destroyed was not removed on purpose, whatever the engine calls it
+		local isByEnemy = attackerTeam ~= nil and isEnemy(view, attackerTeam)
+		view.scripts:onLoss(unitID, UnitDefs[unitDefID].metalCost or 0)
+		CallAsTeam(view.access, view.groups.onDestroyed, view.groups, unitID, not isByEnemy and weaponDefID or nil)
+	end
+	for teamID, view in pairs(views) do
+		if teamID == unitTeam then
+			if not PLANNED_DEATHS[weaponDefID] or (attackerTeam and isEnemy(view, attackerTeam)) then
+				recordHitAs(view, "unit_destroyed", unitID, attackerID, attackerTeam)
+			end
+		elseif isEnemy(view, unitTeam) and Spring.IsUnitInLos(unitID, view.allyTeamID) then
+			recordUnitAs(view, "enemy_destroyed", unitID)
+			if attackerID and attackerTeam == teamID then
+				view.scripts:onKill(attackerID, UnitDefs[unitDefID].metalCost or 0)
+			end
+			EnemyMemory.Forget(teamID, unitID)
+		end
+		view.lastSpotted[unitID] = nil
+	end
+end
+
+function gadget:UnitDamaged(unitID, _, unitTeam, _, _, _, _, attackerID, _, attackerTeam)
+	if views[unitTeam] then
+		recordHitAs(views[unitTeam], "under_attack", unitID, attackerID, attackerTeam)
+		if attackerTeam and isEnemy(views[unitTeam], attackerTeam) then
+			views[unitTeam].groups:onHit(unitID)
+		end
+	end
+end
+
+function gadget:UnitEnteredLos(unitID, unitTeam, allyTeamID, unitDefID)
+	local frame = Spring.GetGameFrame()
+	local isBuilding = UnitDefs[unitDefID].speed == 0
+	for _, view in pairs(views) do
+		if view.allyTeamID == allyTeamID and isEnemy(view, unitTeam) then
+			local lastSpotted = view.lastSpotted[unitID]
+			view.lastSpotted[unitID] = frame
+			if not lastSpotted or (not isBuilding and frame - lastSpotted >= RESPOTTED_AFTER) then
+				recordUnitAs(view, "enemy_spotted", unitID)
+			end
+			CallAsTeam(view.access, EnemyMemory.See, view.seat.teamID, unitID)
+		end
+	end
+end
