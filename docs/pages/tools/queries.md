@@ -26,6 +26,10 @@ None of these tools changes anything in the match.
     }
     ```
 
+### What uses metal and energy
+
+{{ section modules/mcp_bridge/README.md # What uses metal and energy }}
+
 ### Enemy groups
 
 {{ section modules/mcp_bridge/README.md # Enemy groups }}

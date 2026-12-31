@@ -22,7 +22,7 @@ from mcp.server.stdio import stdio_server
 from mcp.shared.message import SessionMessage
 from pydantic import ValidationError
 
-from bar_mcp.digest import digest_order_results, has_failed_orders
+from bar_mcp.digest import digest_order_results, needs_attention
 from bar_mcp.game import DEFAULT_PORT, SO_THAT_THEY_SEE, Game, GameError
 from bar_mcp.lobby import InstallError, install
 from bar_mcp.tools import (
@@ -214,7 +214,7 @@ class BridgeServer(Server):
         result = await (game.plan_opening(sent) if name == PLAN_OPENING else game.request(name, sent))
         if name == "give_orders":
             result = digest_order_results(result, sent["orders"])
-        if not then_wait or has_failed_orders(result):
+        if not then_wait or needs_attention(result):
             return result
         return {**result, "update": await self._wait_for_update(game, None)}
 

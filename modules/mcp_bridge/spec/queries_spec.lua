@@ -238,6 +238,9 @@ describe("MCP queries", function()
 						return value
 					end
 				end,
+				GetUnitRulesParam = function(unitID, name)
+					return units[unitID].rules and units[unitID].rules[name]
+				end,
 				GetTeamRulesParams = function(teamID)
 					return teamRules[teamID]
 				end,

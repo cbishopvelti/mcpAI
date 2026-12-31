@@ -318,7 +318,8 @@ end
 ---@param current number
 ---@param storage number
 ---@param frame integer
-function Updates:checkResource(resource, current, storage, frame)
+---@param getDemand fun(): table<string, number>? what wants most of it
+function Updates:checkResource(resource, current, storage, frame, getDemand)
 	if storage <= 0 then
 		return
 	end
@@ -334,7 +335,8 @@ function Updates:checkResource(resource, current, storage, frame)
 			state = "full"
 		end
 		if state then
-			self:record({ event = "resource_" .. state, resource = resource }, frame)
+			local wantedBy = state == "low" and getDemand() or nil
+			self:record({ event = "resource_" .. state, resource = resource, wanted_by = wantedBy }, frame)
 		end
 	end
 	self.resourceStates[resource] = state

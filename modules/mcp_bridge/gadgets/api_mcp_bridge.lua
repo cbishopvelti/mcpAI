@@ -18,6 +18,7 @@ local Missiles = require("modules/mcp_bridge/missiles")
 local OrderMessage = require("modules/mcp_bridge/order_message")
 local Teams = require("modules/mcp_bridge/teams")
 local Turrets = require("modules/mcp_bridge/turrets")
+local Unfinished = require("modules/mcp_bridge/unfinished")
 local isStateCommand = require("common/stateCommandIDs")
 
 if gadgetHandler:IsSyncedCode() then
@@ -30,6 +31,25 @@ if gadgetHandler:IsSyncedCode() then
 			return queue[1] ~= nil and queue[1].id == CMD.WAIT
 		end
 		return Spring.GetUnitCurrentCommand(unitID) == CMD.WAIT
+	end
+
+	---Has the units finish the buildings they are at, and then carry out the order. The rest of their queue goes.
+	---@param unitIDs UnitID[]
+	---@param order McpOrder
+	---@return UnitID[] others that are at no building
+	local function finishFirst(unitIDs, order)
+		local others = {}
+		for _, unitID in ipairs(unitIDs) do
+			local siteID = Unfinished.GetSite(unitID)
+			-- queueing the same repair again would cancel it
+			if siteID and not (order.commandID == CMD.REPAIR and order.params[1] == siteID) then
+				Spring.GiveOrderToUnit(unitID, CMD.REPAIR, { siteID }, {})
+				Spring.GiveOrderToUnit(unitID, order.commandID, order.params, { "shift" })
+			else
+				others[#others + 1] = unitID
+			end
+		end
+		return others
 	end
 
 	local receiveKept = KeptState.NewReceiver()
@@ -61,7 +81,10 @@ if gadgetHandler:IsSyncedCode() then
 					unitIDs[#unitIDs + 1] = unitID
 				end
 			end
-			if table.contains(order.options, "shift") then
+			if table.contains(order.options, "finish") then
+				order.options = {}
+				unitIDs = finishFirst(unitIDs, order)
+			elseif table.contains(order.options, "shift") then
 				for _, unitID in ipairs(unitIDs) do
 					Turrets.MakeRoom(unitID)
 					IdleUnits.MakeRoom(unitID)
@@ -115,8 +138,10 @@ if gadgetHandler:IsSyncedCode() then
 	return
 end
 
+local ActionCount = require("modules/mcp_bridge/action_count")
 local CombatMicro = require("modules/mcp_bridge/combat_micro")
 local CommanderWatch = require("modules/mcp_bridge/commander_watch")
+local Demand = require("modules/mcp_bridge/demand")
 local EnemyGroups = require("modules/mcp_bridge/enemy_groups")
 local EnemyMemory = require("modules/mcp_bridge/enemy_memory")
 local FactoryExits = require("modules/mcp_bridge/factory_exits")
@@ -451,15 +476,34 @@ end
 
 function methods.get_summary(teamID)
 	local view = views[teamID]
-	return getSummary(teamID, view.groups, view.enemyGroups, view.lostExtractors)
+	local summary = getSummary(teamID, view.groups, view.enemyGroups, view.lostExtractors)
+	summary.demand = Demand.Describe(teamID) -- not in updates, which would grow by it each time
+	return summary
 end
 
 function methods.compare_strength(teamID, params)
 	return Strength.Compare(teamID, params, views[teamID].groups, views[teamID].enemyGroups:getVisible())
 end
 
+---Gives orders that are the client's own, which count as its actions.
+---@param teamID TeamID
+---@param params table
+---@return table? result
+---@return string? err
+local function giveClientOrders(teamID, params)
+	local result, err = Orders.give_orders(teamID, params, views[teamID].groups)
+	local count = 0
+	for _, order in ipairs(result and result.results or {}) do
+		count = count + (order.ok and 1 or 0)
+	end
+	if count > 0 then
+		ActionCount.Send(teamID, count)
+	end
+	return result, err
+end
+
 function methods.give_orders(teamID, params)
-	return Orders.give_orders(teamID, params, views[teamID].groups)
+	return giveClientOrders(teamID, params)
 end
 
 function methods.set_group(teamID, params)
@@ -702,7 +746,9 @@ local function recordNews(view, frame)
 	for _, resource in ipairs(RESOURCES) do
 		local current, storage = GameFacts.GetResource(view.seat.teamID, resource)
 		if current and storage then
-			view.updates:checkResource(resource, current, storage, frame)
+			view.updates:checkResource(resource, current, storage, frame, function()
+				return Demand.GetNames(view.seat.teamID, resource)
+			end)
 		end
 	end
 	view.groups:tick()
@@ -921,7 +967,7 @@ local function runPlan(view, frame)
 		return
 	end
 	local orders = PlannedOpening.MakeOrders(steps, builderID, Teams.GetFaction(teamID))
-	local results = assert(Orders.give_orders(teamID, { orders = orders }, view.groups)).results
+	local results = assert(giveClientOrders(teamID, { orders = orders })).results
 	local problems = {}
 	for i, result in ipairs(results) do
 		if not result.ok then
@@ -992,7 +1038,7 @@ local function startFactory(view, unitID, unitDefID)
 	for i, item in ipairs(produce) do
 		orders[i] = { unit_ids = { unitID }, command = "produce", name = item.name, count = item.count }
 	end
-	Orders.give_orders(teamID, { orders = orders }, view.groups)
+	giveClientOrders(teamID, { orders = orders })
 end
 
 function gadget:UnitFinished(unitID, unitDefID, unitTeam)

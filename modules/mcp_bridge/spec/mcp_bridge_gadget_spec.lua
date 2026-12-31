@@ -40,11 +40,12 @@ describe("MCP Bridge gadget", function()
 	local isArmyNews ---@type boolean?
 	local hits ---@type integer[][] own units and who hit them
 	local registered ---@type integer? which commands UnitCommand hears of
+	local counted ---@type integer[][] team and how many actions of its client
 
 	local function start(isSynced)
 		gadget, callins, syncActions, stockpileTargets, toUnsynced = {}, {}, {}, {}, {}
 		library, records, runningShown, stops = {}, {}, {}, {}
-		threats, employed, madeRoom, hits, steered = {}, {}, {}, {}, {}
+		threats, employed, madeRoom, hits, counted, steered = {}, {}, {}, {}, {}, {}
 		env = SpecEnv.new({
 			gadget = gadget,
 			gadgetHandler = {
@@ -110,6 +111,7 @@ describe("MCP Bridge gadget", function()
 			},
 			CMD = {
 				WAIT = 5,
+				REPAIR = 40,
 				STOCKPILE = 100,
 				ANY = 0xF00D,
 				FIGHT = 16,
@@ -164,6 +166,11 @@ describe("MCP Bridge gadget", function()
 					end,
 					GetResource = function() end,
 				},
+				["modules/mcp_bridge/demand.lua"] = {
+					Describe = function()
+						return { { builds = "armllt" } }
+					end,
+				},
 				["modules/mcp_bridge/opening.lua"] = {
 					Describe = function(teamID)
 						return { team = teamID }
@@ -175,9 +182,14 @@ describe("MCP Bridge gadget", function()
 						ordered[#ordered + 1] = { teamID = teamID, orders = params.orders }
 						local results = {}
 						for i in ipairs(params.orders) do
-							results[i] = { ok = true }
+							results[i] = { ok = params.orders[i].command ~= "nonsense" }
 						end
 						return { results = results }
+					end,
+				},
+				["modules/mcp_bridge/action_count.lua"] = {
+					Send = function(teamID, count)
+						counted[#counted + 1] = { teamID, count }
 					end,
 				},
 				["modules/mcp_bridge/unit_kinds.lua"] = {
@@ -454,6 +466,7 @@ describe("MCP Bridge gadget", function()
 				idle_builders = { 11 },
 				enemy_groups = { { metal = BLUE } },
 				lost_extractors = {},
+				demand = { { builds = "armllt" } },
 			}
 			assert.same({
 				clientID = 52,
@@ -465,6 +478,22 @@ describe("MCP Bridge gadget", function()
 				assert.is_false(delivered[i].message.ok)
 				assert.is_string(delivered[i].message.error)
 			end
+		end)
+
+		it("counts the orders of a client that the game could carry out", function()
+			start(false)
+			local function give(...)
+				local orders = {}
+				for i, command in ipairs({ ... }) do
+					orders[i] = { unit_ids = { 12 }, command = command }
+				end
+				requests =
+					{ { clientID = 51, teamID = RED, id = 1, method = "give_orders", params = { orders = orders } } }
+				gadget:Update()
+			end
+			give("move", "nonsense", "fight")
+			give("nonsense")
+			assert.same({ { RED, 2 } }, counted)
 		end)
 
 		it("runs scripts, also through a reload of LuaUI, unless the player forbids new ones", function()
@@ -688,6 +717,7 @@ describe("MCP Bridge gadget", function()
 					told = delivery.clientID == 51 and delivery or told
 				end
 				assert.same({ done = 2 }, told.message.opening.planned)
+				assert.same({ { RED, 2 } }, counted)
 			end)
 
 			it("leaves a builder alone that has orders by then", function()
@@ -1153,6 +1183,30 @@ describe("MCP Bridge gadget", function()
 			units[14] = { team = RED, def = BUILDER, seenBy = {}, factoryQueue = {} }
 			assert.same({ { 12, 14 }, 5, {}, {} }, send(0, "mcp_order|1|5||11,12,13,14|1"))
 			assert.same({ { 11, 13 }, 5, {}, {} }, send(0, "mcp_order|1|5||11,12,13,14|0"))
+		end)
+
+		it("has units finish their building first when told to, and the others go at once", function()
+			units[13] = { team = RED, def = TURRET, seenBy = {} }
+			local isBeingBuilt = true
+			env.Spring.GetUnitIsBuilding = function(unitID)
+				return unitID == 11 and 13 or nil
+			end
+			env.Spring.GetUnitIsBeingBuilt = function()
+				return isBeingBuilt
+			end
+			env.Spring.GiveOrderToUnit = function(...)
+				given[#given + 1] = { ... }
+			end
+			gadget:RecvLuaMsg("mcp_order|1|10|finish|11,12|1,2,3", 0)
+			assert.same({
+				{ 11, 40, { 13 }, {} },
+				{ 11, 10, { 1, 2, 3 }, { "shift" } },
+				{ { 12 }, 10, { 1, 2, 3 }, {} },
+			}, given)
+			-- queueing the same repair twice would cancel it
+			assert.same({ { 11 }, 40, { 13 }, {} }, send(0, "mcp_order|1|40|finish|11|13"))
+			isBeingBuilt = false
+			assert.same({ { 11 }, 10, { 1, 2, 3 }, {} }, send(0, "mcp_order|1|10|finish|11|1,2,3"))
 		end)
 
 		it("sets how many missiles a silo keeps, only for the team's own", function()

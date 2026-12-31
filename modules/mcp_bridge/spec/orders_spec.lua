@@ -30,7 +30,7 @@ local CMD = {
 	OPT_ALT = 128,
 	OPT_INTERNAL = 8,
 }
-local WANT_CLOAK, STOP_PRODUCTION = 37382, 37383
+local WANT_CLOAK, STOP_PRODUCTION, PRIORITY = 37382, 37383, 34571
 
 describe("MCP bridge orders", function()
 	local orders ---@type table<string, fun(teamID: integer, params: table): table?, string?>
@@ -46,6 +46,7 @@ describe("MCP bridge orders", function()
 	local missileState ---@type table
 	local isCutOff ---@type table<integer, boolean> builders without a way to where they are to build
 	local teamRules ---@type table<string, string>
+	local env ---@type table
 	local queue ---@type table[] what the simulation holds for every unit
 
 	before_each(function()
@@ -71,9 +72,9 @@ describe("MCP bridge orders", function()
 			[14] = { team = MY_TEAM, def = SILO },
 			[21] = { team = ENEMY_TEAM, def = TANK },
 		}
-		local env = SpecEnv.new({
+		env = SpecEnv.new({
 			CMD = CMD,
-			GameCMD = { WANT_CLOAK = WANT_CLOAK, STOP_PRODUCTION = STOP_PRODUCTION },
+			GameCMD = { WANT_CLOAK = WANT_CLOAK, STOP_PRODUCTION = STOP_PRODUCTION, PRIORITY = PRIORITY },
 			BAR = { Utilities = { GetFootprintSize = BuildFunctions.GetFootprintSize } },
 			Game = {
 				gameSpeed = 30,
@@ -91,7 +92,7 @@ describe("MCP bridge orders", function()
 				},
 			},
 			UnitDefs = {
-				[BUILDER] = { buildOptions = { SOLAR, FACTORY } },
+				[BUILDER] = { buildOptions = { SOLAR, FACTORY }, buildSpeed = 100 },
 				[FACTORY] = {
 					name = "armvp",
 					buildOptions = { TANK },
@@ -165,6 +166,9 @@ describe("MCP bridge orders", function()
 				GetUnitIsBuilding = function()
 					return isBuilding and 99 or nil
 				end,
+				GetUnitIsBeingBuilt = function()
+					return false
+				end,
 				GetUnitIsDead = function(unitID)
 					return units[unitID].isDead or false
 				end,
@@ -202,6 +206,104 @@ describe("MCP bridge orders", function()
 		local result = orders.give_orders(MY_TEAM, { orders = { order } }, groups)
 		return assert(result).results[1]
 	end
+
+	describe("with a building under construction", function()
+		local sites ---@type table<integer, integer>
+
+		before_each(function()
+			sites = { [11] = 30 }
+			units[15] = { team = MY_TEAM, def = BUILDER }
+			units[30] = { team = MY_TEAM, def = SOLAR }
+			env.Spring.GetTeamUnits = function()
+				return { 11, 12, 13, 15, 30 }
+			end
+			env.Spring.GetUnitIsBuilding = function(unitID)
+				return sites[unitID]
+			end
+			env.Spring.GetUnitIsBeingBuilt = function(unitID)
+				return unitID == 30, 0.604
+			end
+			env.Spring.GetUnitBuildFacing = function()
+				return 0
+			end
+			env.Spring.GetUnitPosition = function(unitID)
+				return units[unitID] and 160, 50, 160
+			end
+			env.Spring.GetUnitCommands = function(unitID)
+				return unitID == 15 and queue or {}
+			end
+		end)
+
+		local function move(unitIDs)
+			return give({ unit_ids = unitIDs, command = "move", x = 1, z = 1 }).abandoned
+		end
+
+		it("warns of an order that leaves it unfinished", function()
+			local site = { { unit_id = 30, name = "armsolar", build_progress = 0.6 } }
+			assert.same(site, move({ 11 }))
+			assert.same(site, give({ unit_ids = { 11 }, command = "stop" }).abandoned)
+			assert.same(
+				site,
+				give({ unit_ids = { 11 }, command = "build", name = "armsolar", x = 640, z = 640 }).abandoned
+			)
+			assert.is_nil(move({ 13 }))
+			assert.is_nil(give({ unit_ids = { 11 }, command = "move", x = 1, z = 1, queue = true }).abandoned)
+			assert.is_nil(give({ unit_ids = { 11 }, command = "repeat", enabled = true }).abandoned)
+			units[30].def = TANK
+			env.UnitDefs[TANK].speed = 50
+			assert.is_nil(move({ 11 }))
+		end)
+
+		it("does not of a builder that goes on because it cannot reach the new place", function()
+			isCutOff[11] = true
+			local result = give({ unit_ids = { 11, 15 }, command = "build", name = "armsolar", x = 640, z = 640 })
+			assert.same({ 11 }, result.cannot_reach)
+			assert.is_nil(result.abandoned)
+		end)
+
+		it("does not when another builder goes on with it", function()
+			sites[15] = 30
+			assert.is_nil(move({ 11 }))
+			assert.is_table(move({ 11, 15 }))
+			queue = { { id = CMD.REPAIR, params = { 30 } }, { id = CMD.GUARD, params = { 11 } } }
+			assert.is_table(move({ 11 })) -- the other one follows it
+			frame = frame + 300 -- until the new orders show in the queues
+			sites[15] = nil
+			queue = { { id = -SOLAR, params = { 160, 50, 160, 0 } } }
+			assert.is_nil(move({ 11 }))
+		end)
+
+		it("warns once in a call, and not of what the call itself sees to", function()
+			local away = { unit_ids = { 11 }, command = "move", x = 1, z = 1 }
+			local function giveAll(list)
+				return assert(orders.give_orders(MY_TEAM, { orders = list }, groups)).results
+			end
+			local results = giveAll({ away, away })
+			assert.is_table(results[1].abandoned)
+			assert.is_nil(results[2].abandoned)
+			results = giveAll({ away, { unit_ids = { 15 }, command = "repair", target_id = 30 } })
+			assert.is_nil(results[1].abandoned)
+		end)
+
+		it("has the units finish it first when told to", function()
+			local order = { unit_ids = { 11 }, command = "build", name = "armsolar", x = 640, z = 640, count = 2 }
+			order.finish_first = true
+			assert.is_nil(give(order).abandoned)
+			assert.same({ "finish" }, given[1][4])
+			assert.same({ "shift" }, given[2][4])
+			order.queue = true
+			assert.is_false(give(order).ok)
+		end)
+	end)
+
+	it("gives a priority to the units that build, and refuses one that the game lacks", function()
+		local result = give({ unit_ids = { 11, 12, 13 }, command = "priority", state = "low" })
+		assert.same({ ok = true, units = 2 }, result)
+		assert.same({ { { 11, 12 }, PRIORITY, { 0 }, {} } }, given)
+		assert.matches("low instead", give({ unit_ids = { 11 }, command = "priority", state = "high" }).error)
+		assert.matches("state must be", give({ unit_ids = { 11 }, command = "priority" }).error)
+		assert.is_false(give({ unit_ids = { 13 }, command = "priority", state = "low" }).ok)
+	end)
 
 	it("replaces the queue unless told to append", function()
 		give({ unit_ids = { 13 }, command = "move", x = 100, z = 200 })
