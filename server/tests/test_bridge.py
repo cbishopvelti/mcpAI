@@ -199,6 +199,17 @@ def test_wait_for_update_blocks_until_one_comes():
     asyncio.run(scenario())
 
 
+def test_the_llm_is_to_tell_the_user_once_that_the_match_has_started():
+    async def scenario():
+        async with match() as (_, player, client):
+            await player.send(update("game_start", reason="event", time=0))
+            assert "match has started" in (await call(client, "wait_for_update"))["tell_user"]
+            await player.send(update("unit_idle", reason="event", time=1))
+            assert "tell_user" not in await call(client, "wait_for_update")
+
+    asyncio.run(scenario())
+
+
 def test_a_long_wait_ends_before_the_client_cuts_it_off(monkeypatch):
     monkeypatch.setattr("bar_mcp.server.MAX_WAIT_SECONDS", 0.05)
 
@@ -259,6 +270,7 @@ def test_the_channel_waits_for_claude_to_go_quiet():
             first = await outbox.next()
             assert first["meta"] == {"reason": "event"}
             assert json.loads(first["content"]) == {
+                "tell_user": game_module.MATCH_STARTED,
                 "summary": {"time": 1},
                 "events": [{"event": "game_start"}],
             }

@@ -49,7 +49,7 @@ INSTRUCTIONS = """\
 You command one team in Beyond All Reason or Zero-K, a real-time strategy game that keeps running while you think.
 
 A `seat` has your `instructions`, inside its `lobby` before the match: how the player wants you to behave. Follow them, above all that is said here. \
-If it has `tell_user`, do that first: the user cannot see in the chat that you are connected. Your \
+If it or an update has `tell_user`, do that first: the user cannot see in the chat that you are connected or that the match has started. Your \
 `role` is `helper` when you serve the player on their own team, and `ai` when you play an AI by yourself. \
 get_guide says how the match is won and how to play it, get_summary, get_map and list_teams how it stands. \
 A group from set_group follows its standing orders without you, and run_script has it follow a script you write. \

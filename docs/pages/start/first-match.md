@@ -24,7 +24,7 @@ The window then says that the chat is connected, and the chat says which AI it p
 
 ## 3. Start the match
 
-Start it as always, and choose where you begin. The chat waits for the start and then plays by itself. The
+Start it as always, and choose where you begin. The chat waits for the start, says that the match has started, and then plays by itself. The
 [AI players panel](../play/panel.md) in the match shows who plays which team, and warns you when a chat stops.
 
 If the chat has ended its turn before the match began, write: *"The match has started."*
@@ -41,7 +41,7 @@ If the chat has ended its turn before the match began, write: *"The match has st
 2. Your own row now has **AI help** with a code. Open it, and choose **Connect a chat...**.
 3. Copy the message into a chat, as above.
 
-A chat that helps you does what you ask and nothing else. Some things to try:
+The chat says when the match has started. After that it does what you ask and nothing else. Some things to try:
 
 - *"Build three metal extractors near my commander, then a vehicle plant."*
 - *"Look after my economy until I say stop."*
