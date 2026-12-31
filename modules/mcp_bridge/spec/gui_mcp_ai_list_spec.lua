@@ -11,6 +11,8 @@ describe("MCP AI List, the lobby add-on", function()
 	local cog ---@type table
 	local codeButtons ---@type table<string, table> on the rows of AIs, by name
 	local dialog ---@type table? the window that is open
+	local optionsWindow ---@type table? the lobby's, with advanced options
+	local optionsPanel ---@type table
 	local area ---@type table the text box in the window for the instructions
 	local clipboard ---@type string?
 	local scriptsClosed ---@type fun() called as the window with the scripts would
@@ -62,6 +64,19 @@ describe("MCP AI List, the lobby add-on", function()
 		settings = { MCPPlayerHelp = 1 }
 		hasArchive = true
 		lobby = newLobby()
+		optionsWindow = nil
+		optionsPanel = {
+			LoadModoptions = function() end,
+			ShowModoptions = function()
+				optionsWindow = { shown = {}, children = { {} } }
+				optionsWindow.children[2] = {
+					tabBar = { clientWidth = 1000, minItemWidth = 120, children = {} },
+					AddTab = function(_, tab)
+						optionsWindow.shown = tab.children
+					end,
+				}
+			end,
+		}
 		local AiListWindow = {
 			SetAllyTeam = function(self, allyTeam)
 				self.allyTeam = allyTeam
@@ -107,8 +122,14 @@ describe("MCP AI List, the lobby add-on", function()
 		local env = SpecEnv.new({
 			widget = widget,
 			WG = {
+				ModoptionsPanel = optionsPanel,
 				Chobby = {
 					AiListWindow = AiListWindow,
+					lobbyInterfaceHolder = {
+						GetChildByName = function()
+							return optionsWindow
+						end,
+					},
 					PriorityPopup = function()
 						return { ClosePopup = function() end }
 					end,
@@ -541,12 +562,30 @@ describe("MCP AI List, the lobby add-on", function()
 	end)
 
 	describe("AI help for the player", function()
+		local function openOptions()
+			optionsPanel.LoadModoptions("BAR", lobby)
+			optionsPanel.ShowModoptions()
+		end
+
+		---@param isOn boolean
+		local function tick(isOn)
+			optionsWindow.shown[1].OnChange[1](optionsWindow.shown[1], isOn)
+		end
+
+		---@param isApplied boolean
+		local function closeOptions(isApplied)
+			if isApplied then
+				lobbyListeners.OnSetModOptions()
+			end
+			optionsWindow.disposed = true
+			widget:Update()
+		end
+
 		---@param isOn boolean
 		local function switchHelp(isOn)
-			openAiList(1)
-			cog.OnClick[1](cog)
-			press("AI help for me: a chat can command my own units", isOn)
-			widget:Update()
+			openOptions()
+			tick(isOn)
+			closeOptions(true)
 		end
 
 		it("is off until the player turns it on", function()
@@ -568,14 +607,33 @@ describe("MCP AI List, the lobby add-on", function()
 			assert.are.equal(0, settings.MCPPlayerHelp)
 			assert.is_nil(selector)
 			assert.is_nil(read(1)[1].lobby)
-			press("AI help for me: a chat can command my own units", true)
+			switchHelp(true)
 			assert.are.equal(1, settings.MCPPlayerHelp)
 			assert.are.equal(4, #getOwnCode())
 			assert.are_not.equal(code, getOwnCode())
 		end)
 
+		it("stays as it was when the advanced options are canceled, or applied without a change to it", function()
+			local code = getOwnCode()
+			openOptions()
+			assert.is_true(optionsWindow.shown[1].checked)
+			tick(false)
+			closeOptions(false)
+			lobbyListeners.OnSetModOptions() -- as a preset does
+			assert.are.equal(1, settings.MCPPlayerHelp)
+			openOptions()
+			closeOptions(true)
+			assert.are.equal(code, getOwnCode())
+		end)
+
+		it("is not in the advanced options of a battle with other players", function()
+			lobby.name = "teiserver"
+			openOptions()
+			assert.are.same({}, optionsWindow.shown)
+		end)
+
 		it("opens the scripts from the setup, and goes back there", function()
-			settings.MCPPlayerHelp = 1
+			openAiList(1)
 			cog.OnClick[1](cog)
 			press("AIs may write new scripts during a match", false)
 			assert.are.equal(0, settings.MCPNewScripts)
@@ -583,14 +641,6 @@ describe("MCP AI List, the lobby add-on", function()
 			assert.is_nil(dialog)
 			scriptsClosed()
 			press("Close")
-			assert.is_nil(dialog)
-		end)
-
-		it("leaves the window for connecting a chat when turned off from there", function()
-			choose("Connect a chat...")
-			press("First time? Set up")
-			press("AI help for me: a chat can command my own units", false)
-			press("Back")
 			assert.is_nil(dialog)
 		end)
 	end)

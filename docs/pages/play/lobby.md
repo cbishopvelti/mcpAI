@@ -22,13 +22,16 @@ with the message to copy, the [instructions](instructions.md) and the setup.
 
 ## Your own row
 
-A chat can only command your units if you turn that on: tick **AI help for me** in the setup window, behind the cog on the
-Choose AI window. It is off at first, and the lobby remembers it. Then your row shows **AI help**, with these choices:
+A chat can only command your units if you turn that on: in a skirmish press **Adv Options** (**Options** in Zero-K), open
+the **AI help** tab, tick **AI help for me** and press **Apply**. It is off at first, and the lobby remembers it. Then your
+row shows **AI help**, with these choices:
 
 | Choice | What it does |
 | --- | --- |
 | Connect a chat... | Opens the window with your code |
 | Nobody | Nobody helps you. A connected chat loses its place |
+
+![The AI help tab in the advanced options](../images/ai-help-tab.png){ width="640" }
 
 ## When a chat hears of it
 

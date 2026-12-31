@@ -2,14 +2,12 @@
 
 ## In the lobby
 
-All are in the setup window, behind the cog beside **AI over MCP**, or in the window of a player or AI.
-
-| Setting | At first | Kept |
-| --- | --- | --- |
-| AI help for me | Off | Yes |
-| AIs may write new scripts during a match | On | Yes |
-| [Instructions](instructions.md) for you and for all AIs | The default texts | Yes |
-| Instructions for one AI | Those for all AIs | Until you remove the AI |
+| Setting | Where | At first | Kept |
+| --- | --- | --- | --- |
+| AI help for me | **Adv Options** (**Options** in Zero-K), the **AI help** tab | Off | Yes |
+| AIs may write new scripts during a match | The setup window, behind the cog beside **AI over MCP** | On | Yes |
+| [Instructions](instructions.md) for you and for all AIs | The window of a player or AI | The default texts | Yes |
+| Instructions for one AI | The window of that AI | Those for all AIs | Until you remove the AI |
 
 ## The server's command line
 

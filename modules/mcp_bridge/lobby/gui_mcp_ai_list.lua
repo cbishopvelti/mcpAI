@@ -70,7 +70,9 @@ local AI_NEXT = "If Claude has stopped waiting by then, tell it in the chat that
 local INSTRUCTIONS_HELP = [[
 These tell the chat how to behave. It gets them when it joins, when the match starts, and when you change them before that.]]
 local HELP_CAPTION = "AI help for me: a chat can command my own units"
-local HELP_TOOLTIP = 'Shows "AI help" on your own row, with a code for the chat'
+local HELP_TEXT = [[
+Your own row in the list of players then shows "AI help", with a code for the chat. The lobby remembers this for your next matches.]]
+local HELP_TAB = "AI help"
 local WRITE_CAPTION = "AIs may write new scripts during a match"
 local WRITE_TOOLTIP =
 	"A script commands a group of units at the speed of the game. Turned off, AIs can still run those in the list"
@@ -96,6 +98,10 @@ local helper ---@type McpHelper
 local selector ---@type table? on the player's own row
 local connectWindow ---@type McpConnectWindow? while it is open
 local picksTimer = 0
+local optionsLobby ---@type table? the one whose options the lobby shows
+local helpSwitch ---@type { window: table, isOn: boolean }? in the last window with options, until the player applies it
+local originalLoadOptions ---@type function?
+local originalShowOptions ---@type function?
 local originalMakeScript ---@type function?
 local originalStartFromString ---@type function?
 
@@ -253,8 +259,7 @@ end
 ---@param default 0|1
 ---@param caption string
 ---@param tooltip string
----@param onChange fun()?
-local function addSwitch(dialog, bottom, setting, default, caption, tooltip, onChange)
+local function addSwitch(dialog, bottom, setting, default, caption, tooltip)
 	WG.Chili.Checkbox:New({
 		x = 15,
 		width = 490,
@@ -269,10 +274,6 @@ local function addSwitch(dialog, bottom, setting, default, caption, tooltip, onC
 		OnChange = {
 			function(_, isOn)
 				Spring.SetConfigInt(setting, isOn and 1 or 0)
-				if onChange then
-					onChange()
-				end
-				picksTimer = PICKS_SECONDS -- tell the clients at once
 			end,
 		},
 		parent = dialog,
@@ -298,8 +299,7 @@ local function showSetup(onClose)
 		text = setup and string.format(SETUP_HELP, getPort()) or NO_SERVER,
 		parent = dialog,
 	})
-	addSwitch(dialog, 80, PLAYER_HELP, 0, HELP_CAPTION, HELP_TOOLTIP, resetHelper)
-	addSwitch(dialog, 110, MAY_WRITE, 1, WRITE_CAPTION, WRITE_TOOLTIP)
+	addSwitch(dialog, 95, MAY_WRITE, 1, WRITE_CAPTION, WRITE_TOOLTIP)
 	WG.Chili.Button:New({
 		right = 5,
 		width = 95,
@@ -562,8 +562,7 @@ end
 ---The button that opens the setup, as the lobby's own for the options of an AI.
 ---@param window table
 local function newSetupButton(window)
-	local tooltip =
-		"Connect an AI over MCP, with settings to copy for Claude Desktop and Claude Code. Or get AI help yourself."
+	local tooltip = "Connect an AI over MCP, with settings to copy for Claude Desktop and Claude Code"
 	local button = newButton("80%", "20%", tooltip, function()
 		window:HideWindow()
 		showSetup()
@@ -598,6 +597,104 @@ local function addRow(window)
 	button:SetCaption("AI over MCP, such as Claude")
 	window:AddRow({ newSetupButton(window), button }, ROW_ID)
 	window:UpdateFilters()
+end
+
+--------------------------------------------------------------------------------
+-- The switch for the player's help, in the lobby's window with advanced options
+
+---Makes the tabs narrower if one more has no room. Those of Zero-K fill the whole width.
+---@param tabBar table
+local function makeRoomForTab(tabBar)
+	local width = math.floor(tabBar.clientWidth / (#tabBar.children + 1))
+	if width >= tabBar.minItemWidth then
+		return
+	end
+	tabBar.minItemWidth = width
+	for _, item in ipairs(tabBar.children) do
+		item:SetPos(nil, nil, width)
+	end
+end
+
+---Adds a tab to the window that the lobby just opened.
+local function addHelpTab()
+	helpSwitch = nil
+	local window = WG.Chobby.lobbyInterfaceHolder:GetChildByName("modoptionsSelectionWindow")
+	local tabPanel
+	for _, child in ipairs(window and window.children or {}) do
+		if child.AddTab then
+			tabPanel = child
+		end
+	end
+	if not tabPanel then
+		return
+	end
+	local Configuration = WG.Chobby.Configuration
+	local pending = { window = window, isOn = Spring.GetConfigInt(PLAYER_HELP, 0) == 1 }
+	helpSwitch = pending
+	makeRoomForTab(tabPanel.tabBar)
+	tabPanel:AddTab({
+		name = "mcpHelp",
+		caption = HELP_TAB,
+		objectOverrideFont = Configuration:GetFont(2),
+		children = {
+			WG.Chili.Checkbox:New({
+				x = 11,
+				y = 10,
+				width = 490,
+				height = 30,
+				boxalign = "right",
+				boxsize = 20,
+				caption = HELP_CAPTION,
+				checked = pending.isOn,
+				objectOverrideFont = Configuration:GetFont(2),
+				OnChange = {
+					function(_, isOn)
+						pending.isOn = isOn
+					end,
+				},
+			}),
+			WG.Chili.TextBox:New({
+				x = 11,
+				y = 52,
+				width = 600,
+				objectOverrideFont = Configuration:GetFont(2),
+				text = HELP_TEXT,
+			}),
+		},
+	}, true)
+end
+
+---The lobby sets the options when the player presses Apply, just before it closes the window.
+local function onSetModOptions()
+	local applied = helpSwitch
+	helpSwitch = nil
+	if not applied or applied.window.disposed then -- canceled, and something else set the options
+		return
+	end
+	if applied.isOn ~= (Spring.GetConfigInt(PLAYER_HELP, 0) == 1) then
+		Spring.SetConfigInt(PLAYER_HELP, applied.isOn and 1 or 0)
+		resetHelper()
+		picksTimer = PICKS_SECONDS -- tell the clients at once
+	end
+end
+
+local function watchOptions()
+	local Panel = WG.ModoptionsPanel
+	if not Panel then
+		return
+	end
+	originalLoadOptions, originalShowOptions = Panel.LoadModoptions, Panel.ShowModoptions
+	function Panel.LoadModoptions(gameName, lobby, ...)
+		optionsLobby = lobby
+		return originalLoadOptions(gameName, lobby, ...)
+	end
+	function Panel.ShowModoptions(...)
+		originalShowOptions(...)
+		if optionsLobby and offersMcp(optionsLobby) then
+			addHelpTab()
+		end
+	end
+	getLobby():AddListener("OnSetModOptions", onSetModOptions)
 end
 
 --------------------------------------------------------------------------------
@@ -860,6 +957,7 @@ function widget:Initialize()
 			addRow(self)
 		end
 	end
+	watchOptions()
 	-- The engine loads the bridge on top of the game when the start script names it as a mutator.
 	local localLobby = WG.LibLobby.localLobby
 	originalMakeScript = localLobby.MakeScriptTXT
@@ -891,6 +989,11 @@ function widget:Shutdown()
 		WG.LibLobby.localLobby.StartGameFromString = originalStartFromString
 		WG.LibLobby.localLobby:RemoveListener("OnBattleAboutToStart", onBattleAboutToStart)
 		WG.LibLobby.lobby:RemoveListener("OnBattleAboutToStart", onBattleAboutToStart)
+	end
+	if originalShowOptions then
+		WG.ModoptionsPanel.LoadModoptions = originalLoadOptions
+		WG.ModoptionsPanel.ShowModoptions = originalShowOptions
+		getLobby():RemoveListener("OnSetModOptions", onSetModOptions)
 	end
 	if selector then
 		selector:Dispose()
