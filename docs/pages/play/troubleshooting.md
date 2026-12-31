@@ -52,6 +52,12 @@ its turn. It is still connected then, but only a message from you wakes it.
 
 Allow the tools of `beyond-all-reason` for good in the client. A match takes hundreds of calls.
 
+### It plays, but says nothing in the chat
+
+Claude Desktop may hide what Claude writes between two tool calls. The server asks Claude to send you messages instead, when
+the match starts and when it is over. If they do not come, tell the chat: *"Send me important news as a message, not as text
+between tool calls."*
+
 ### `wait_for_update` fails
 
 Some clients end a call that takes long. Tell the chat: *"Pass a timeout_seconds of 30 to wait_for_update."*

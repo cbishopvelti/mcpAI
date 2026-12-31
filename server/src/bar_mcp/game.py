@@ -51,8 +51,15 @@ LOADED = (
     "by then goes on, but scripts began again from their start: see list_groups and list_scripts."
 )
 
+# Claude Desktop hides what Claude writes between two tool calls, and in a match Claude makes one call after another. Claude
+# has a tool there whose messages are always shown.
+SO_THAT_THEY_SEE = (
+    "If you have a tool that sends the user a message, such as SendUserMessage, use that, side by side with your next calls. Load it if you "
+    "have to. Text that you write between tool calls may be hidden from them, so only write it as text if you have no such tool."
+)
 # The chat shows the user nothing of an update, and an LLM left to itself starts playing without a word.
-MATCH_STARTED = "Before any other call, write to the user in one sentence that the match has started."
+MATCH_STARTED = f"Tell the user now, in one sentence, that the match has started and that you are playing. {SO_THAT_THEY_SEE}"
+MATCH_STARTED_HELPER = f"Tell the user now, in one sentence, that the match has started. {SO_THAT_THEY_SEE}"
 
 FIRST_ORDERS = (
     "The match is running, and your builder stands idle until you order something. Unless your `instructions` say otherwise, "
@@ -185,9 +192,10 @@ class Inbox:
             news = news | digest_update(self._update, self._known_summary) | news
             self._known_summary = self._update["summary"]
             if any(event.get("event") == "game_start" for event in news["events"]):
-                news = {"tell_user": MATCH_STARTED} | news
+                is_helper = self.seat is not None and self.seat.role == "helper"
+                news = {"tell_user": MATCH_STARTED_HELPER if is_helper else MATCH_STARTED} | news
                 # A helper leaves the first orders to the user.
-                if "opening" in self._update and self.seat is not None and self.seat.role != "helper":
+                if "opening" in self._update and self.seat is not None and not is_helper:
                     opening = self._update["opening"]
                     news |= {"opening": opening, "next_step": PLAN_RUNS if "planned" in opening else FIRST_ORDERS}
         self._update = None
@@ -225,7 +233,7 @@ class Inbox:
             return {}
         self._told_place = place
         task = f"help the user with their own player, {name}" if role == "helper" else f"play the AI {name}"
-        return {"tell_user": f"Before any other call, write to the user in one sentence that you are {where} and will {task}."}
+        return {"tell_user": f"Tell the user now, in one sentence, that you are {where} and will {task}. {SO_THAT_THEY_SEE}"}
 
     def _pick(self) -> dict[str, Any] | None:
         # The other players come and go while the player sets up the match, which is no reason to wake the LLM.
