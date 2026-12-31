@@ -38,12 +38,16 @@ local TEAM_TAKEN = "The player took your team away, and gives out teams in the M
 ---@field name string unique among the clients
 ---@field isSettled boolean whether it was told its first seat
 
+-- LuaUI reloads between two updates of the gadget, which knows by this that the seats are gone only for a moment.
+local RUN_ID = os.date("%H:%M:%S") .. tostring({})
+
 local listener ---@type McpListener
 local seats ---@type McpSeats
 local clients = {} ---@type table<integer, McpClient>
 local requests = {} ---@type McpRequest[] what the gadget has yet to take
 local scriptStops = {} ---@type { teamID: TeamID, group: string }[] what the gadget has yet to stop
 local runningScripts = {} ---@type table[] as the gadget last told
+local loaded ---@type McpLoad? as the gadget last told
 local ownTeamID ---@type TeamID?
 local playableTeamIDs = {} ---@type TeamID[]
 local hasMcpTeams = false
@@ -102,6 +106,7 @@ local function onSeatChanged(clientID, seat)
 			team_id = seat.teamID,
 			team_name = getTeamName(seat.teamID),
 			role = role,
+			loaded = loaded,
 			instructions = Instructions.Get(role, role == "ai" and Teams.GetInstructions(seat.teamID) or nil),
 		})
 	else
@@ -268,13 +273,16 @@ end
 --------------------------------------------------------------------------------
 -- For the gadget --------------------------------------------------------------
 
+---@param load McpLoad? that the match comes from a saved game
 ---@return McpSeat[] seats
 ---@return McpRequest[] requests
 ---@return { teamID: TeamID, group: string }[] stops
-local function take()
+---@return string runID
+local function take(load)
+	loaded = load
 	local taken, stops = requests, scriptStops
 	requests, scriptStops = {}, {}
-	return seats:list(), taken, stops
+	return seats:list(), taken, stops, RUN_ID
 end
 
 ---@param clientID integer

@@ -56,6 +56,13 @@ The game listens in every match without other players. Start one in one of two w
 Ask the LLM to play. The game and the server may start in either order, and the server connects again when the game
 restarts.
 
+### Saved games
+
+A saved game keeps the codes, and the groups, standing orders, scripts and settings of each AI. A chat that is still open
+comes back by itself once the game has loaded, and is told of it. After a restart of the MCP client, tell the chat to join
+with the same code again. If you no longer have it, the "AI players" panel in the match shows it. The codes that the lobby
+shows are for new matches.
+
 ### Lobby add-on
 
 The lobby is a program of its own, so the add-on is installed into its folder. Close the lobby, and run:

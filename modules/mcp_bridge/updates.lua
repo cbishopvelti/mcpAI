@@ -147,6 +147,11 @@ function Updates:configure(params)
 	return self.settings
 end
 
+---@return table settings as configure takes them
+function Updates:getSettings()
+	return self.settings
+end
+
 local function mergeKey(event)
 	local name = event.event
 	if MERGED[name] then

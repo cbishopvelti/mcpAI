@@ -558,3 +558,26 @@ def test_the_llm_hears_at_the_end_what_its_match_took():
             }
 
     asyncio.run(scenario())
+
+
+def test_a_loaded_game_is_told_and_ends_old_news():
+    async def scenario():
+        async with match() as (game, player, client):
+            await player.send(update("unit_idle", time=90))
+            player.writer.close()
+            loaded = {"id": "2026-12-31 10:00:00", "time": 52}
+            for _ in range(2):  # told once, though the client connects again
+                again = await game.join()
+                await again.send(seat(1) | {"loaded": loaded})
+                await asyncio.sleep(0.05)
+                again.writer.close()
+            news = await call(client, "wait_for_update", timeout_seconds=1)
+            assert "from second 52" in news["seat"]["loaded"]
+            assert "events" not in news
+
+            again = await game.join()
+            await again.send(seat(1) | {"loaded": loaded | {"id": "2026-12-31 10:05:00"}})
+            news = await call(client, "wait_for_update", timeout_seconds=1)
+            assert "loaded" in news["seat"]
+
+    asyncio.run(scenario())

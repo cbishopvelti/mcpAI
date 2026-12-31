@@ -53,6 +53,21 @@ function Groups.new(teamID)
 	return setmetatable({ teamID = teamID, groups = {}, groupByUnitID = {}, calls = {} }, Groups)
 end
 
+---For a saved game.
+---@return table state shares its tables with these groups
+function Groups:export()
+	return { groups = self.groups, groupByUnitID = self.groupByUnitID }
+end
+
+---Takes the place of all groups. Which of them have a script is for the scripts to say.
+---@param state table from export
+function Groups:import(state)
+	self.groups, self.groupByUnitID = state.groups, state.groupByUnitID
+	for _, group in pairs(self.groups) do
+		group.isScripted = nil
+	end
+end
+
 ---To be called before anything else.
 ---@param callbacks McpGroupsCallbacks
 function Groups:connect(callbacks)
