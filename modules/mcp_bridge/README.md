@@ -490,7 +490,7 @@ What keeps a script in bounds:
   orders a second. It sends its client at most 5 messages a minute.
 
 A direct order wins over a script as it does over a standing order, and the script has the unit back in the same way. The
-unit then gets the script's last order again, with those queued behind it, because the script may have no reason to repeat
+unit then gets the script's last order again, as one does that `add` names, with those queued behind it, because the script may have no reason to repeat
 it. That is left out when one of them is no `move`, `fight`, `patrol`, `guard` or `attack` on a unit. While all units of
 the group are away, on direct orders or retreating, the script pauses. `retreat` goes on beside a script, and so does
 `avoid_guns`, which lets the script have a unit back once it has turned round. A group with another standing order takes

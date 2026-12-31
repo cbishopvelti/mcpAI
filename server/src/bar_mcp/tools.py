@@ -498,9 +498,9 @@ class RunScript(ActingParams):
     Example: `while #my_units() > 0 do for _, e in ipairs(enemies_near(args.x, args.z, 900)) do if e.range == 0 then
     give_orders({command = "attack", target_id = e.unit_id}) break end end wait(2) end`
 
-    It sees what you see and commands only its group. Direct orders, yours or the player's, go first: they
-    borrow a unit, which goes back to the script's last order when it is done. While all units are away, the script
-    pauses. The group keeps retreat and avoid_guns, and no other standing
+    It sees what you see and commands only its group. Direct orders, yours or the player's, go first: they borrow a
+    unit, which goes back to the script's last order when it is done. While all units are away, the script pauses. The
+    group keeps retreat and avoid_guns, and no other standing
     orders.
     """
 

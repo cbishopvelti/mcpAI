@@ -1074,6 +1074,7 @@ describe("MCP bridge groups", function()
 		assert.are.same({ 1 }, groups:getScripted("a"))
 		assert.is_false(groups:isAway("a"))
 		set({ group = "a", add = { 3 } })
+		assert.are.same({ a = { 3 } }, returned)
 		assert.are.same({ 1, 3 }, groups:getScripted("a"))
 	end)
 

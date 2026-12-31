@@ -35,7 +35,7 @@ local KINDS, SEQUENCE = StandingOrders.KINDS, StandingOrders.SEQUENCE
 ---@class McpGroupsCallbacks
 ---@field isIdle fun(unitID: UnitID): boolean
 ---@field record fun(event: table)
----@field onReturned fun(group: string, unitIDs: UnitID[]) to be called when a group with a script has units back
+---@field onReturned fun(group: string, unitIDs: UnitID[]) called when a group with a script has units back, or gets more
 
 ---@class McpGroups
 ---@field private teamID TeamID
@@ -627,6 +627,9 @@ function Groups:set(params)
 	end
 	for _, unitID in ipairs(changes.add) do
 		self:add(group, unitID)
+	end
+	if group.isScripted and changes.add[1] then
+		self.callbacks.onReturned(name, changes.add)
 	end
 	local troops = self:getTroops(group)
 	for _, kind in ipairs(changes.cancel) do
