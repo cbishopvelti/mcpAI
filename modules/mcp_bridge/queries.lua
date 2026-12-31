@@ -2,6 +2,7 @@
 -- Runs in the gadget's unsynced half, inside CallAsTeam, so the engine tells only what the team may see.
 -- What only LuaUI knows comes from the Mcp* functions that widgets/api_mcp_bridge.lua registers.
 
+local IdleUnits = require("modules/mcp_bridge/idle_units")
 local areas = require("modules/mcp_bridge/areas")
 local buildPlaces = require("modules/mcp_bridge/build_places")
 local enemyMemory = require("modules/mcp_bridge/enemy_memory")
@@ -12,7 +13,6 @@ local orderNames = require("modules/mcp_bridge/order_names")
 local overview = require("modules/mcp_bridge/overview")
 local teams = require("modules/mcp_bridge/teams")
 local unitBlocking = require("common/unitBlocking")
-local unitIdleStates = require("modules/unit_idle_states")
 local unitKinds = require("modules/mcp_bridge/unit_kinds")
 local userFirestate = require("modules/custom_firestate_defs")
 
@@ -62,7 +62,7 @@ local spGetUnitTeam = Spring.GetUnitTeam
 
 local getKind = unitKinds.GetKind
 local getTechLevel = gameFacts.GetTechLevel
-local isIdle = unitIdleStates.IsIdle
+local isIdle = IdleUnits.IsFree
 
 --------------------------------------------------------------------------------
 -- Helpers ---------------------------------------------------------------------

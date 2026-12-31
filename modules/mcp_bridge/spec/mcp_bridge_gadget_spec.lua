@@ -36,12 +36,14 @@ describe("MCP Bridge gadget", function()
 	local threats ---@type table<integer, table[]> by team, what its commander watch finds next
 	local employed ---@type integer[] teams whose turrets were told to look for work
 	local madeRoom ---@type integer[]
+	local isArmyNews ---@type boolean?
+	local hits ---@type integer[][] own units and who hit them
 	local registered ---@type integer? which commands UnitCommand hears of
 
 	local function start(isSynced)
 		gadget, callins, syncActions, stockpileTargets, toUnsynced = {}, {}, {}, {}, {}
 		library, records, runningShown, stops = {}, {}, {}, {}
-		threats, employed, madeRoom = {}, {}, {}
+		threats, employed, madeRoom, hits = {}, {}, {}, {}
 		env = SpecEnv.new({
 			gadget = gadget,
 			gadgetHandler = {
@@ -217,9 +219,28 @@ describe("MCP Bridge gadget", function()
 				["common/stateCommandIDs.lua"] = { [FIRE_STATE] = true },
 				["modules/mcp_bridge/order_names.lua"] = { GetCurrent = function() end },
 				["modules/mcp_bridge/build_sites.lua"] = {},
-				["modules/unit_idle_states.lua"] = {
-					IsIdle = function(unitID)
+				["modules/mcp_bridge/idle_units.lua"] = {
+					IsFree = function(unitID)
 						return idle[unitID] == true
+					end,
+					MakeRoom = function(unitID)
+						madeRoom[#madeRoom + 1] = unitID
+					end,
+					new = function(teamID)
+						return {
+							employBuilders = function()
+								employed[#employed + 1] = teamID
+							end,
+							employArmed = function(_, isStandingBy, _, tell)
+								if isArmyNews and teamID == RED and not isStandingBy(12) then
+									isArmyNews = false
+									tell(12)
+								end
+							end,
+							onHit = function(_, unitID, attackerID)
+								hits[#hits + 1] = { unitID, attackerID }
+							end,
+						}
 					end,
 				},
 			},
@@ -503,6 +524,17 @@ describe("MCP Bridge gadget", function()
 			assert.is_false(callins.UnitDamaged)
 		end)
 
+		it("tells a client of an army without orders, unless it has got some by then", function()
+			start(false)
+			gadget:Update()
+			idle[12], isArmyNews = true, true
+			assert.same({ "army_idle" }, eventsByClient()[51])
+			delivered, isArmyNews, frame = {}, true, frame + 2130
+			gadget:GameFrame(frame - 30)
+			idle[12] = nil
+			assert.same({}, eventsByClient()[51])
+		end)
+
 		it("tells a client at once that its commander is in danger", function()
 			start(false)
 			gadget:Update()
@@ -523,7 +555,7 @@ describe("MCP Bridge gadget", function()
 			seats = { { seatID = 1, teamID = RED, clientID = 51 }, { seatID = 2, teamID = HUMAN_TEAM, clientID = 52 } }
 			gadget:Update()
 			gadget:GameFrame(30)
-			assert.same({ RED }, employed)
+			assert.same({ RED, RED }, employed)
 		end)
 
 		it("tells each team only its own events, and those of enemies that it sees", function()
@@ -824,6 +856,7 @@ describe("MCP Bridge gadget", function()
 			assert.same({ { unit_id = 32, name = "armllt", x = 10, z = 20 } }, hitBy(32, BLUE).attackers)
 			local unseen = hitBy(21, BLUE)
 			assert.is_nil(unseen.attackers)
+			assert.same({ { 12, 32 }, { 12, 21 } }, hits)
 			assert.is_true(unseen.unknown_attacker)
 			units[21].seenBy = { [RED] = true }
 			assert.equal(21, hitBy(21, BLUE).attackers[1].unit_id)
@@ -1043,7 +1076,7 @@ describe("MCP Bridge gadget", function()
 
 		it("gives an order to the units that the team still has", function()
 			assert.same({ { 11, 12 }, 10, { 1, 2, 3 }, { "shift" } }, send(0, "mcp_order|1|10|shift|11,12,21,99|1,2,3"))
-			assert.same({ 11, 12 }, madeRoom)
+			assert.same({ 11, 11, 12, 12 }, madeRoom)
 			assert.is_nil(send(0, "mcp_order|1|10|shift|21|1,2,3"))
 		end)
 

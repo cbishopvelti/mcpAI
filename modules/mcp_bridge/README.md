@@ -44,6 +44,7 @@ MCP client  <-- stdio -->  server  ---- TCP, 127.0.0.1 -->  widget (LuaUI)  <-->
 | `scripts/library.lua` | The scripts that can be run by name, with their records, kept in `LuaUI/Config/MCPScripts.json` |
 | `scripts/ready_made.lua` | The scripts that come with the game |
 | `lobby/scripts_window.lua` | The lobby's window for the library |
+| `idle_units.lua` | What units do that have run out of orders |
 | `scripts/runner.lua` | The scripts that a client writes: what they may call, and when they run |
 | `scripts/sandbox.lua` | Runs one script, cut off from the rest of the game |
 | `order_names.lua` | What a unit is doing, in the names of `give_orders` |
@@ -219,6 +220,7 @@ the same area merge until they are sent, and `count` says how many there were.
 | `unit_finished` | `unit_id`, `name`, `x`, `z` |
 | `unit_destroyed` | `unit_id`, `name`, `x`, `z`, `count`, `attackers`, `unknown_attacker`: one of the team's own. Left out for those that the team reclaimed, cancelled, left unfinished until they decayed, or replaced with an upgrade |
 | `unit_idle` | `unit_id`, `name`, `x`, `z`: a builder or factory with an empty queue. Left out if it has orders again |
+| `army_idle` | `unit_id`, `name`, `x`, `z`: an armed unit that moves has carried out all its orders. Once each time, and not for the player's own team. New units are held back until 4 stand together, or for 45 seconds. Left out if it has orders again |
 | `factory_blocked` | `unit_id`, `name`, `x`, `z`, `blocked_by` (`unit_id`, `name`): a unit has stood in the factory for 10 seconds. Sent once for each such unit |
 | `under_attack` | `x`, `z`, `count`, `names`, `attackers`, `unknown_attacker`: own units damaged near a point |
 | `commander_threatened` | `unit_id`, `name`, `x`, `z`, `health` (0 to 1) of the commander, and, unless it only loses health to something unseen, `enemies` (`{name: count}`), `enemy_metal`, `distance` to the nearest, `enemy_x`, `enemy_z` (their centre): see [below](#commanders-under-threat). Goes around `min_gap_seconds` |
@@ -245,7 +247,7 @@ there were others.
 The server shortens updates for the LLM: see its [README](../../server/README.md#updates).
 
 Defaults: `interval_seconds` 60, `min_gap_seconds` 20, `wake_on` `game_start`, `game_over`, `under_attack`, `commander_threatened`,
-`unit_idle`, `unit_destroyed`, `factory_blocked`, `standing_order_ended`, `group_empty`, and the script, missile and nuke events. An `under_attack` that hit only unarmed buildings and economy wakes from
+`unit_idle`, `army_idle`, `unit_destroyed`, `factory_blocked`, `standing_order_ended`, `group_empty`, and the script, missile and nuke events. An `under_attack` that hit only unarmed buildings and economy wakes from
 its third hit on.
 
 ## Methods
@@ -432,6 +434,21 @@ any faction, and gets those of its own: the ones with the same name after the pr
 
 An LLM has no team before the match, but time to think. So the server takes the plan in the lobby, keeps it for all later matches, and sends it
 with each new `seat` that is `starting`.
+
+### Units without orders
+
+An LLM needs many seconds to answer, so units that have carried out their orders do something useful by themselves
+meanwhile. This is in `idle_units.lua`, and it leaves the player's own team alone.
+
+- A builder helps the nearest factory at work within 1500 elmos, or else the nearest builder at work, 3 seconds after it
+  has run out of orders.
+- When an enemy that moves on the ground hits something of the team, armed units without orders within 1500 elmos of both
+  fight it, or go to what was hit when they cannot see by whom, and go back 10 seconds after the last hit. They stay when the enemies there are worth more than 1.5
+  times their metal, and so do units told to hold their position.
+
+They still count as idle: `unit_idle`, `army_idle` and `idle_builders` name them, and standing orders use them. Any order
+replaces what they do, also one put behind it with `queue`. Units that wait where a standing order or a script wants them
+do none of this.
 
 ### Groups and standing orders
 
