@@ -13,7 +13,7 @@
 ### The window says that a chat is connected, but not with this code
 
 The chat came in without the code. Paste the message into that chat. If it says that it cannot take a code, its server is
-from an older version: quit the client completely and start it again.
+from an old version: quit the client completely and start it again.
 
 ### The setup window says that there is no MCP server
 

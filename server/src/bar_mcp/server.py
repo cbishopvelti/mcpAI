@@ -9,29 +9,41 @@ import logging
 import os
 import sys
 import time
-from collections.abc import Awaitable
+from collections.abc import AsyncIterator, Awaitable
+from contextlib import asynccontextmanager
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
+from weakref import WeakSet
 
 from mcp import types
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.server.lowlevel import NotificationOptions, Server
 from mcp.server.runner import serve_loop
 from mcp.server.stdio import stdio_server
+from mcp.shared._context_streams import create_context_streams
 from mcp.shared.message import SessionMessage
 from pydantic import ValidationError
 
 from bar_mcp.digest import digest_order_results, needs_attention
-from bar_mcp.game import DEFAULT_PORT, SO_THAT_THEY_SEE, Game, GameError
+from bar_mcp.game import (
+    DEFAULT_PORT,
+    REQUEST_TIMEOUT,
+    SO_THAT_THEY_SEE,
+    Game,
+    GameError,
+)
+from bar_mcp.launcher import HAND_OVER, STATUS, TAKE_OVER
 from bar_mcp.lobby import InstallError, install
 from bar_mcp.tools import (
+    CALL_TOOL,
     JOIN,
     MAX_WAIT_SECONDS,
     METHODS,
     PLAN_OPENING,
     SAVE_LESSONS,
     WAIT_FOR_UPDATE,
+    CallTool,
     JoinWithCode,
     Params,
     WaitForUpdate,
@@ -64,6 +76,11 @@ NO_NEXT_MATCH_YET = "The user has not started another match yet. Call wait_for_u
 NO_NEXT_MATCH = (
     "The user has not started another match for a while. Tell them in one sentence to write here when they have, because you "
     "will not notice by yourself. Then end your turn."
+)
+
+UPDATED = (
+    "This server was updated, and these tools are new or work in another way. If your own list does not have them like that, get their "
+    "parameters from call_tool, called without a `name`, when you need one of them, and call it through call_tool."
 )
 
 INSTRUCTIONS = """\
@@ -139,7 +156,12 @@ class BridgeServer(Server):
         self._client_ready = asyncio.Event()
         self._calls_running = 0
         self._last_activity = float("-inf")
-        self._tools = METHODS | {JOIN: JoinWithCode}
+        self._closing = False
+        self._waits: set[asyncio.Timeout] = set()
+        self._playing: asyncio.Task[None] | None = None
+        self._changed_tools: list[dict[str, Any]] = []  # since the client asked for them
+        self._told_changes: WeakSet[Game] = WeakSet()
+        self._tools = METHODS | {JOIN: JoinWithCode, CALL_TOOL: CallTool}
         if not channel:
             self._tools |= {WAIT_FOR_UPDATE: WaitForUpdate}
         self.middleware.append(self._notice_client)
@@ -164,20 +186,86 @@ class BridgeServer(Server):
             self._client_ready.set()
         return await call_next(ctx)
 
+    def start_playing(self) -> None:
+        self._playing = asyncio.create_task(self.play())
+
+    async def stop_playing(self) -> None:
+        if self._playing is not None:
+            self._playing.cancel()
+            await asyncio.gather(self._playing, return_exceptions=True)
+            self._playing = None
+
+    def _games(self) -> list[Game]:
+        return [self.game]
+
+    def _export(self) -> dict[str, Any]:
+        return {"game": self.game.export()}
+
+    def _restore(self, state: dict[str, Any]) -> None:
+        self.game.restore(state.get("game") or {})
+
+    async def answer_launcher(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        """Let another server take this one's place, or take the place of another."""
+        in_match = any(game.in_match for game in self._games())
+        if method == STATUS:
+            return {"in_match": in_match}
+        if method == HAND_OVER:
+            if in_match and not params.get("force"):
+                return {"in_match": True}
+            await self._finish_calls()
+            state = self._export()
+            await self.stop_playing()
+            return {"state": state}
+        # The old server has left the game by now.
+        await self.stop_playing()
+        try:
+            self._restore(params.get("state") or {})
+        finally:
+            self.start_playing()
+        if known := params.get("known_tools"):
+            known = {tool.get("name"): tool for tool in known}
+            tools = [tool.model_dump(mode="json", by_alias=True, exclude_none=True) for tool in self._describe_tools()]
+            self._changed_tools = [
+                {key: tool.get(key) for key in ("name", "description", "inputSchema")}
+                for tool in tools
+                if any(tool.get(key) != known.get(tool["name"], {}).get(key) for key in ("description", "inputSchema"))
+            ]
+        return {}
+
+    async def _finish_calls(self) -> None:
+        """End the waits for updates, which may take minutes, and let the other calls finish."""
+        self._closing = True
+        for wait in self._waits:
+            wait.reschedule(asyncio.get_running_loop().time())
+        try:
+            async with asyncio.timeout(REQUEST_TIMEOUT + 5):
+                while self._calls_running:
+                    await asyncio.sleep(0.01)
+        except TimeoutError:
+            logger.warning("Some calls did not finish.")
+
     async def play(self) -> None:
         """Take part in the game once the client has started, until cancelled."""
         await self._client_ready.wait()
         await self.game.play(self._player_name or "")
 
     async def _list_tools(self, ctx: Any, params: types.PaginatedRequestParams | None) -> types.ListToolsResult:
+        return types.ListToolsResult(tools=self._describe_tools())
+
+    def _describe_tools(self) -> list[types.Tool]:
         tools = [describe(name, model) for name, model in self._tools.items()]
         if self.channel:
             for tool in tools:
                 tool.input_schema.get("properties", {}).pop("then_wait", None)
-        return types.ListToolsResult(tools=tools)
+        return tools
 
     async def _call_tool(self, ctx: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
-        return await self._respond(self.game, self._run_tool(self.game, params.name, params.arguments or {}))
+        name, arguments = unwrap(params)
+        return await self._respond(self.game, self._run_tool(self.game, name, arguments))
+
+    def _tells_changes(self, game: Game) -> bool:
+        """Whether the LLM behind `game` has yet to hear that tools have changed."""
+        return bool(self._changed_tools) and game not in self._told_changes
 
     async def _respond(self, game: Game, result: Awaitable[Any]) -> types.CallToolResult:
         """The result or its error, and with it the seat in that game if it is news."""
@@ -200,6 +288,10 @@ class BridgeServer(Server):
         elif not self.channel and (attacks := game.inbox.take_attacks()):
             game.report_attacks_read(attacks)
             content.append(types.TextContent(type="text", text=to_text({"attacks": attacks})))
+        if self._tells_changes(game):
+            self._told_changes.add(game)
+            changed = {"tools": [tool["name"] for tool in self._changed_tools], "how": UPDATED}
+            content.append(types.TextContent(type="text", text=to_text({"server_updated": changed})))
         return types.CallToolResult(content=content, is_error=failed)
 
     async def _run_tool(self, game: Game, name: str, arguments: dict[str, Any]) -> Any:
@@ -215,6 +307,9 @@ class BridgeServer(Server):
         if isinstance(params, JoinWithCode):
             await game.join_with(params.code)
             return await self._wait_for_seat(game)
+        if isinstance(params, CallTool):
+            # With a name it is the call of that tool by now.
+            return {"tools": self._changed_tools}
         sent = params.model_dump(exclude_none=True)
         then_wait = sent.pop("then_wait", False) and not self.channel
         if name == PLAN_OPENING:
@@ -241,7 +336,8 @@ class BridgeServer(Server):
 
     async def _wait_for_update(self, game: Game, timeout_seconds: float | None) -> dict[str, Any]:
         try:
-            async with asyncio.timeout(min(timeout_seconds or self._choose_wait(game), MAX_WAIT_SECONDS)):
+            seconds = 0 if self._closing else min(timeout_seconds or self._choose_wait(game), MAX_WAIT_SECONDS)
+            async with asyncio.timeout(seconds) as wait, self._ended_by_closing(wait):
                 # Another call may take the update first.
                 while (update := game.inbox.take()) is None:
                     await game.inbox.wait()
@@ -264,6 +360,14 @@ class BridgeServer(Server):
                 if is_long_ago:
                     game.inbox.over_since = time.monotonic()  # it waits as long again if the user asks for that
             return result
+
+    @asynccontextmanager
+    async def _ended_by_closing(self, wait: asyncio.Timeout) -> AsyncIterator[None]:
+        self._waits.add(wait)
+        try:
+            yield
+        finally:
+            self._waits.discard(wait)
 
     async def push_updates(self, write_stream: Any) -> None:
         """Send updates as channel notifications, one each time Claude has gone quiet."""
@@ -291,13 +395,50 @@ class BridgeServer(Server):
         return self._last_activity + self._quiet_seconds - time.monotonic()
 
 
+def unwrap(params: types.CallToolRequestParams) -> tuple[str, dict[str, Any]]:
+    """The tool that is meant, and its arguments: call_tool stands for the one it names."""
+    arguments = dict(params.arguments or {})
+    name = arguments.get("name")
+    if params.name != CALL_TOOL or not isinstance(name, str) or name == CALL_TOOL:
+        return params.name, arguments
+    inner = arguments.get("arguments")
+    inner = dict(inner) if isinstance(inner, dict) else {}
+    if "player" in arguments and name != JOIN:
+        inner.setdefault("player", arguments["player"])
+    return name, inner
+
+
+async def serve_launcher(server: BridgeServer, from_client: Any, to_server: Any, write_stream: Any) -> None:
+    """Answer the launcher, and pass everything else on."""
+
+    async def answer(request: types.JSONRPCRequest) -> None:
+        try:
+            result = await server.answer_launcher(request.method, request.params or {})
+            message = types.JSONRPCResponse(jsonrpc="2.0", id=request.id, result=result)
+        except Exception as error:
+            logger.exception("Could not answer %s", request.method)
+            failure = types.ErrorData(code=types.INTERNAL_ERROR, message=str(error))
+            message = types.JSONRPCError(jsonrpc="2.0", id=request.id, error=failure)
+        await write_stream.send(SessionMessage(message))
+
+    async with to_server, asyncio.TaskGroup() as answers:
+        async for item in from_client:
+            message = getattr(item, "message", None)
+            if isinstance(message, types.JSONRPCRequest) and message.method in (STATUS, HAND_OVER, TAKE_OVER):
+                answers.create_task(answer(message))
+            else:
+                await to_server.send(item)
+
+
 async def run(server: BridgeServer) -> None:
-    async with stdio_server() as (read_stream, write_stream):
-        background = [asyncio.create_task(server.play())]
+    async with stdio_server() as (from_client, write_stream):
+        to_server, read_stream = create_context_streams[SessionMessage | Exception](0)
+        server.start_playing()
+        background = [asyncio.create_task(serve_launcher(server, from_client, to_server, write_stream))]
         if server.channel:
             background.append(asyncio.create_task(server.push_updates(write_stream)))
         try:
-            options = server.create_initialization_options()
+            options = server.create_initialization_options(NotificationOptions(tools_changed=True))
             if server.channel:
                 # Claude Code takes no channel messages over the protocol without a handshake, so offer only the other.
                 async with server.lifespan(server) as state:
@@ -307,7 +448,7 @@ async def run(server: BridgeServer) -> None:
         finally:
             for task in background:
                 task.cancel()
-            await asyncio.gather(*background, return_exceptions=True)
+            await asyncio.gather(*background, server.stop_playing(), return_exceptions=True)
 
 
 def main() -> None:
@@ -335,6 +476,12 @@ def main() -> None:
         metavar="FOLDER",
         help="instead of serving, install the lobby add-on that lists connected AIs in the Choose AI window, into this "
         "data folder of the game; by default the one with this repository in its `games`. Close the lobby first",
+    )
+    parser.add_argument(
+        "--restart",
+        action="store_true",
+        help="instead of serving, restart every server that runs from this repository, also in a match. The MCP client and "
+        "its chats go on. After an update the servers do this by themselves, once no match is running",
     )
     arguments = parser.parse_args()
     if arguments.install_lobby is not None:

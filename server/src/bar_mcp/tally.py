@@ -20,6 +20,14 @@ class Tally:
         self._running = 0
         self._last_activity = float("-inf")
 
+    def export(self) -> dict[str, Any]:
+        return {"calls": dict(self.calls), "steps": self.steps, "empty_waits": self.empty_waits}
+
+    def restore(self, state: dict[str, Any]) -> None:
+        self.calls = Counter(state.get("calls") or {})
+        self.steps = state.get("steps", 0)
+        self.empty_waits = state.get("empty_waits", 0)
+
     @contextmanager
     def count(self, tool: str) -> Iterator[None]:
         if not self._running and time.monotonic() - self._last_activity > SAME_STEP_SECONDS:

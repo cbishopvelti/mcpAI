@@ -63,6 +63,23 @@ comes back by itself once the game has loaded, and is told of it. After a restar
 with the same code again. If you no longer have it, the "AI players" panel in the match shows it. The codes that the lobby
 shows are for new matches.
 
+### Updates of the server
+
+After a `git pull`, the server changes to the new version by itself, and the MCP client and its chats go on. It does so within a few
+seconds, or once no chat plays in a match any more. To have it change at once, also in a match, run:
+
+```sh
+uv run --directory /path/to/games/mcpAI.sdd/server bar-mcp --restart
+```
+
+The client starts a small launcher, which runs the real server as a process of its own. For an update it starts the new server,
+checks that it answers, lets the old one finish its calls, and hands over the players with their codes, plans and unread
+updates. If the new server does not start, the old one goes on, and the client's log says why.
+
+Claude Desktop goes on showing Claude the tools that it found at its own start (by reports of late 2026, it asks for the new list but does
+not use it). So after an update that adds or changes tools, each chat is told which, and reaches them through `call_tool`. The
+`instructions` of the server, and `launcher.py` itself, only change when the client restarts.
+
 ### Lobby add-on
 
 The lobby is a program of its own, so the add-on is installed into its folder. Close the lobby, and run:
@@ -201,6 +218,8 @@ The tests run the server between an MCP client and a simulated game on a socket.
 | `src/bar_mcp/tools.py` | The tools' descriptions and parameters |
 | `src/bar_mcp/chats.py` | The server for `--chats`: a player for each chat |
 | `src/bar_mcp/lobby.py` | The installer of the lobby add-on |
+| `src/bar_mcp/launcher.py` | What the client starts: it runs the server, and swaps in a new one after an update |
 | `src/bar_mcp/server.py` | The MCP server, `wait_for_update`, the channel, and the command line |
 
-A new method in the bridge needs a model in `tools.py`, and nothing else here.
+A new method in the bridge needs a model in `tools.py`, and nothing else here. What the server remembers between calls belongs in
+`export` and `restore`, or it is lost in an update.

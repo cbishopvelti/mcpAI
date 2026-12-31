@@ -61,7 +61,17 @@ Next, [connect your AI](connect.md).
     uv run --directory games/mcpAI.sdd/server bar-mcp --install-lobby
     ```
 
-3. Quit your MCP client completely and start it again. It goes on running the old server until then.
+The server needs nothing. Within a few seconds, or once the running match is over, it changes to the new version by itself, and
+your MCP client and its chats stay open. To have it change at once, also in a match:
+
+```sh
+uv run --directory games/mcpAI.sdd/server bar-mcp --restart
+```
+
+Quit your MCP client completely and start it again only when:
+
+- you update from a version of before January 2027, which could not do this yet
+- a chat needs a new tool and does not get it with `call_tool`
 
 ## Remove
 

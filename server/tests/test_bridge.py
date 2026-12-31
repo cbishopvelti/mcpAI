@@ -79,7 +79,7 @@ def test_wait_for_update_is_only_offered_without_the_channel(channel):
     async def scenario():
         async with server_for(free_port(), channel=channel) as client:
             names = {tool.name for tool in (await client.list_tools()).tools}
-            assert names == set(METHODS) | {"join"} | (set() if channel else {"wait_for_update"})
+            assert names == set(METHODS) | {"join", "call_tool"} | (set() if channel else {"wait_for_update"})
             experimental = client.server_capabilities.experimental
             assert experimental == ({"claude/channel": {}} if channel else None)
 

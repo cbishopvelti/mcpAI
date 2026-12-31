@@ -716,6 +716,16 @@ class WaitForUpdate(Params):
     ] = None
 
 
+class CallTool(Params):
+    """Call a tool that an update of this server added or changed, if your own list of tools is still the old one.
+
+    `server_updated` in a result says when to use this. Without `name` it returns those tools, with their parameters.
+    """
+
+    name: Annotated[str | None, Field(description="The tool to call")] = None
+    arguments: Annotated[dict[str, Any] | None, Field(description="Its parameters")] = None
+
+
 PLAN_OPENING = "plan_opening"
 SAVE_LESSONS = "save_lessons"
 QUERIES: dict[str, type[Params]] = {
@@ -748,6 +758,7 @@ ORDERS: dict[str, type[Params]] = {
 METHODS = QUERIES | ORDERS
 WAIT_FOR_UPDATE = "wait_for_update"
 JOIN = "join"
+CALL_TOOL = "call_tool"
 
 
 def shorten_schema(schema: Any) -> Any:
@@ -780,7 +791,9 @@ def describe(name: str, params: type[Params]) -> Tool:
         description=inspect.getdoc(params),
         input_schema=schema,
         annotations=ToolAnnotations(
-            read_only_hint=name not in ORDERS, destructive_hint=name == "give_orders", open_world_hint=False
+            read_only_hint=name not in ORDERS and name != CALL_TOOL,
+            destructive_hint=name in ("give_orders", CALL_TOOL),
+            open_world_hint=False,
         ),
     )
 
