@@ -23,7 +23,7 @@ from mcp.shared.message import SessionMessage
 from pydantic import ValidationError
 
 from bar_mcp.digest import digest_order_results, has_failed_orders
-from bar_mcp.game import DEFAULT_PORT, Game, GameError
+from bar_mcp.game import DEFAULT_PORT, SO_THAT_THEY_SEE, Game, GameError
 from bar_mcp.lobby import InstallError, install
 from bar_mcp.tools import (
     JOIN,
@@ -52,7 +52,7 @@ WAIT_SECONDS = 110.0
 NEXT_MATCH_SECONDS = 15 * 60.0
 
 GAME_OVER = (
-    "Tell the user in one or two sentences how the match went. Then call wait_for_update again and again: that is the only way "
+    f"Tell the user in one or two sentences how the match went. {SO_THAT_THEY_SEE} Then call wait_for_update again and again: that is the only way "
     "you hear when they start the next match. Do so even if your instructions end with the match."
 )
 NO_NEXT_MATCH_YET = "The user has not started another match yet. Call wait_for_update again, without a word to the user."
@@ -65,7 +65,7 @@ INSTRUCTIONS = """\
 You command one team in Beyond All Reason or Zero-K, a real-time strategy game that keeps running while you think.
 
 A `seat` has your `instructions`, inside its `lobby` before the match: how the player wants you to behave. Follow them, above all that is said here. \
-If it or an update has `tell_user`, do that first: the user cannot see in the chat that you are connected or that the match has started. Your \
+If it or an update has `tell_user`, do that first: the user cannot see in the chat that you are connected or that the match has started. Whatever else they should read while you play, send it the same way, with a tool for messages to the user if you have one: their app may hide text between tool calls. Your \
 `role` is `helper` when you serve the player on their own team, and `ai` when you play an AI by yourself. \
 get_guide says how the match is won and how to play it, get_summary, get_map and list_teams how it stands. \
 A group from set_group follows its standing orders without you, and run_script has it follow a script you write. \

@@ -36,7 +36,7 @@ Without `--chats`, as in Claude Code, where the session has a player from the st
       "player": "Claude",
       "reason": "seat",
       "seat": {
-        "tell_user": "Before any other call, write to the user in one sentence that you are connected in the lobby and will play the AI AIoverMCP(1).",
+        "tell_user": "Tell the user now, in one sentence, that you are connected in the lobby and will play the AI AIoverMCP(1). ...",
         "status": "The player picked you to play as \"AIoverMCP(1)\", on Team 2. The match has not started.",
         "lobby": {
           "role": "ai",
@@ -65,7 +65,7 @@ that changes.
 | `role` | `ai` when it plays an AI, `helper` when it helps you |
 | `instructions` | How [you want it to behave](../play/instructions.md) |
 | `lobby` | The match has not started. This has the place that you gave it, and the others |
-| `tell_user` | What it should tell you first, because you cannot see in the chat that it is connected |
+| `tell_user` | What it should tell you first, because you cannot see in the chat that it is connected. It asks for a message rather than text between tool calls, which Claude Desktop may hide |
 | `loaded` | The match comes from a [saved game](../play/saves.md), and from which second it goes on |
 | `problem` | It has no team, and why |
 
@@ -83,7 +83,7 @@ orders are yours to give.
 
     ```json
     {
-      "tell_user": "Before any other call, write to the user in one sentence that the match has started.",
+      "tell_user": "Tell the user now, in one sentence, that the match has started and that you are playing. ...",
       "next_step": "The match is running, and your builder stands idle until you order something. ...",
       "opening": {
         "builders": [{ "unit_id": 1680, "name": "armcom", "x": 710, "z": 7109, "build_options": ["armsolar", "armwin", "armmex", "armlab", "armvp"] }],

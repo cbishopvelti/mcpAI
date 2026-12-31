@@ -29,4 +29,4 @@ Add a line or two to the default, rather than replace it. The parts about waitin
 - **A style:** *"Play air. Defend the ground with turrets only."*
 - **An easier opponent:** *"Do not attack before minute 15, and never build nukes."*
 - **A partner:** *"You are allied with me. Hold the south, and send help when my base is attacked."*
-- **Company:** *"Every few minutes, say in the chat in one sentence what you are planning."*
+- **Company:** *"Every few minutes, send me a message with what you are planning, in one sentence."*
