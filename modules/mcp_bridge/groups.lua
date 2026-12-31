@@ -2,6 +2,7 @@
 -- the client's team.
 
 local Defend = require("modules/mcp_bridge/standing_orders/defend")
+local EnemyMemory = require("modules/mcp_bridge/enemy_memory")
 local OrderMessage = require("modules/mcp_bridge/order_message")
 local OrderNames = require("modules/mcp_bridge/order_names")
 local StandingOrders = require("modules/mcp_bridge/standing_orders")
@@ -41,7 +42,7 @@ local KINDS, SEQUENCE = StandingOrders.KINDS, StandingOrders.SEQUENCE
 ---@field private teamID TeamID
 ---@field private callbacks McpGroupsCallbacks
 ---@field private groups table<string, McpGroup>
----@field private calls table<UnitID, McpCallForHelp> from builders that were hit since the last turn
+---@field private calls table<UnitID, McpCallForHelp> since the last turn, by the builder that was hit or the enemy that hit from afar
 ---@field private groupByUnitID table<UnitID, McpGroup> a unit is in one group at most
 local Groups = {}
 Groups.__index = Groups
@@ -294,9 +295,35 @@ function Groups:onDestroyed(unitID, damageID)
 	end
 end
 
----To be called when an enemy hits one of the team's units.
+---Notes an enemy that moves on the ground, so that a group can go after it when it stands outside the group's area.
+---@private
+---@param attackerID UnitID
+function Groups:noteAttacker(attackerID)
+	local x, _, z = Spring.GetUnitPosition(attackerID)
+	if not x then
+		return -- out of sight
+	end
+	local unitDefID = Spring.GetUnitDefID(attackerID)
+	local unitType = unitDefID and Troops.GetDefType(unitDefID)
+	local isMobile = unitType and unitType.isMobile and not unitType.canFly
+	if isMobile or not unitType and not EnemyMemory.Get(self.teamID, attackerID) then
+		self.calls[attackerID] = {
+			name = unitType and unitType.name or "unknown",
+			x = x,
+			z = z,
+			frame = Spring.GetGameFrame(),
+			isShelling = true,
+		}
+	end
+end
+
+---To be called as the team when an enemy hits one of the team's units.
 ---@param unitID UnitID
-function Groups:onHit(unitID)
+---@param attackerID UnitID? nil when it is gone
+function Groups:onHit(unitID, attackerID)
+	if attackerID then
+		self:noteAttacker(attackerID)
+	end
 	local unitDefID = Spring.GetUnitDefID(unitID)
 	local unitType = unitDefID and Troops.GetDefType(unitDefID)
 	if unitType and unitType.isMobile and UnitKinds.GetKind(unitDefID) == "builder" then
@@ -305,7 +332,7 @@ function Groups:onHit(unitID)
 	end
 end
 
----Sends the nearest group that helps builders to each one that was hit.
+---Sends the nearest group that can help to each call.
 ---@private
 function Groups:answerCalls()
 	for _, unitID in ipairs(table.sortedKeys(self.calls)) do
@@ -358,6 +385,14 @@ function Groups:onDirectOrder(unitIDs, isByPerson)
 		end
 	end
 	return table.sortedKeys(interrupted)
+end
+
+---Whether a script commands the unit.
+---@param unitID UnitID
+---@return boolean
+function Groups:isScripted(unitID)
+	local group = self.groupByUnitID[unitID]
+	return group ~= nil and group.isScripted == true
 end
 
 ---Whether a unit without orders is where its group wants it, or about to be sent there.
