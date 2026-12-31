@@ -118,6 +118,57 @@ def modern(*extensions):
     }
 
 
+def test_a_wait_in_the_background():
+    async def scenario():
+        async with running("--name", "red") as server:
+            meta = modern("io.modelcontextprotocol/tasks")
+
+            async def ask(method, **params):
+                await server.send(method, params | meta, id=1)
+                return await server.receive()
+
+            capabilities = (await ask("server/discover"))["result"]["capabilities"]
+            assert capabilities["extensions"] == {"io.modelcontextprotocol/tasks": {}}
+            game = await FakeGame.start(server.port)
+            player = await game.join(team_id=1)
+            assert "seat" in str(await ask("tools/call", name="get_summary", arguments={"unknown": 1}))
+
+            task = (await ask("tools/call", name="wait_for_update", arguments={}))["result"]
+            assert (task["resultType"], task["status"]) == ("task", "working")
+            assert (await ask("tasks/get", taskId=task["taskId"]))["result"]["status"] == "working"
+            await server.send("tools/call", {"name": "get_summary", "arguments": {}} | meta, id=2)
+            await player.answer(ok=True, result={"time": 1})
+            assert (await server.receive())["result"]["resultType"] == "complete"
+
+            await player.send(update("game_over", reason="event"))
+            async with asyncio.timeout(5):
+                while (done := (await ask("tasks/get", taskId=task["taskId"]))["result"])["status"] == "working":
+                    await asyncio.sleep(0.02)
+            assert (done["status"], done["resultType"]) == ("completed", "complete")
+            assert json.loads(done["result"]["content"][0]["text"])["events"] == [{"event": "game_over"}]
+            assert "error" in await ask("tasks/get", taskId="nope")
+
+            task = (await ask("tools/call", name="wait_for_update", arguments={}))["result"]
+            await ask("tasks/cancel", taskId=task["taskId"])
+            assert (await ask("tasks/get", taskId=task["taskId"]))["result"]["status"] == "cancelled"
+            # The server also ends while one is waiting.
+            await ask("tools/call", name="wait_for_update", arguments={})
+
+    asyncio.run(scenario())
+
+
+def test_a_wait_is_an_ordinary_call_for_a_client_without_tasks():
+    async def scenario():
+        async with running() as server:
+            arguments = {"name": "wait_for_update", "arguments": {"timeout_seconds": 0.1}}
+            await server.send("tools/call", arguments | modern(), id=1)
+            result = (await server.receive())["result"]
+            assert result["resultType"] == "complete"
+            assert json.loads(result["content"][0]["text"])["timed_out"] is True
+
+    asyncio.run(scenario())
+
+
 def test_the_channel_asks_for_a_handshake():
     async def scenario():
         async with running("--channel") as server:

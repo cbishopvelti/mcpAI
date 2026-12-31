@@ -199,6 +199,7 @@ The tests run the server between an MCP client and a simulated game on a socket.
 | `src/bar_mcp/digest.py` | What shortens updates and the results of orders |
 | `src/bar_mcp/tally.py` | What counts the LLM's calls and steps |
 | `src/bar_mcp/tools.py` | The tools' descriptions and parameters |
+| `src/bar_mcp/background.py` | Waits as background tasks, for MCP clients that support them |
 | `src/bar_mcp/chats.py` | The server for `--chats`: a player for each chat |
 | `src/bar_mcp/lobby.py` | The installer of the lobby add-on |
 | `src/bar_mcp/server.py` | The MCP server, `wait_for_update`, the channel, and the command line |
