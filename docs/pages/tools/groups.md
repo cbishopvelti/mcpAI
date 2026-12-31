@@ -1,0 +1,91 @@
+# Groups and standing orders
+
+An AI takes many seconds for each step. So it names a group of its units and gives the group standing orders, which the game
+carries out by itself, about once a second.
+
+A direct order, from the AI or from you, always goes before a standing order.
+
+## The standing orders
+
+{{ table modules/mcp_bridge/README.md # Groups and standing orders # Standing order }}
+
+A group has at most one of each kind, and only one of `defend`, `attack_when_gathered` and `scout`. Builders look for work in
+this order: `balance_economy`, `rebuild`, `claim_metal`, `reclaim`.
+
+## `set_group`
+
+{{ tool set_group }}
+
+??? example "An army that a factory feeds"
+
+    New tanks join by themselves, retreat when hurt and stay out of reach of heavy guns:
+
+    ```json
+    {
+      "group": "army",
+      "join_from": [22467],
+      "retreat": { "x": 710, "z": 7109 },
+      "avoid_guns": {}
+    }
+    ```
+
+    Later, one wave after another, of at least six:
+
+    ```json
+    {
+      "group": "army",
+      "attack_when_gathered": {
+        "count": 6, "x": 1510, "z": 7109, "target_x": 10788, "target_z": 6144, "repeat": true
+      }
+    }
+    ```
+
+    The result of the second:
+
+    ```json
+    {
+      "group": "army",
+      "x": 5226, "z": 8404,
+      "units": { "armflash": 10 },
+      "orders": { "move": 10 },
+      "join_from": [22467], "join_kind": "combat",
+      "standing_orders": {
+        "retreat": { "x": 710, "z": 7109, "below": 0.3, "until": 0.9, "retreating": [] },
+        "avoid_guns": { "min_range": 800, "guns": 0, "held": 0 },
+        "attack_when_gathered": {
+          "count": 6, "x": 1510, "z": 7109, "target_x": 10788, "target_z": 6144, "repeat": true,
+          "gathered": 0, "on_the_way": 10
+        }
+      }
+    }
+    ```
+
+??? example "A builder that expands and keeps the power up"
+
+    ```json
+    {
+      "group": "builders",
+      "add": [12585],
+      "claim_metal": { "name": "armmex", "x": 710, "z": 7109, "radius": 2500 },
+      "balance_economy": { "x": 410, "z": 7109, "radius": 800, "power": "armwin" }
+    }
+    ```
+
+## `list_groups`
+
+{{ tool list_groups }}
+
+Each group has:
+
+{{ table modules/mcp_bridge/README.md # Groups and standing orders # Field }}
+
+## Who goes first
+
+- After a direct order, a unit no longer gathers, defends or scouts until the AI adds it to the group again.
+- A unit that was retreating and gets a direct order does not retreat again before it has recovered.
+- An order to a whole `group` leaves out the members that are retreating.
+- `avoid_guns` lets a `fight` or `attack` go ahead when it leads to a place within the gun's reach.
+- Builders stay away from a site while armed enemies reach it.
+- A building that you or the AI remove on purpose is not rebuilt.
+
+Groups last until the AI leaves its team. They are [not in saved games](../play/saves.md).

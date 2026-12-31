@@ -4,6 +4,8 @@
 /.gitignore
 /.stylua.toml
 /server
+/docs
+/.github
 /LICENSE
 /README.md
 /run_specs.sh

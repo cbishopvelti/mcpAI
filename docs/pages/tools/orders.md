@@ -1,0 +1,63 @@
+# Giving orders
+
+One tool gives every command to units, with up to 100 orders in a call.
+
+## `give_orders`
+
+{{ tool give_orders }}
+
+!!! info "The AI gets a shorter result"
+
+    The result above is what the game returns. The server shortens it: `done` counts the orders that went through, `others` lists the
+    rest with their position in the call, and `places` has only the buildings that went somewhere else than asked.
+
+??? example "The first orders of a match"
+
+    The commander builds three extractors, four wind turbines and a vehicle plant, one after another. The fourth order names a unit
+    that does not exist.
+
+    ```json
+    {
+      "orders": [
+        { "unit_ids": [1680], "command": "build", "name": "armmex", "x": 710, "z": 7109, "count": 3, "radius": 1500 },
+        { "unit_ids": [1680], "command": "build", "name": "armwin", "x": 510, "z": 7109, "count": 4, "queue": true },
+        { "unit_ids": [1680], "command": "build", "name": "armvp", "x": 1010, "z": 7109, "queue": true },
+        { "unit_ids": [999999], "command": "stop" }
+      ]
+    }
+    ```
+
+    The result:
+
+    ```json
+    {
+      "done": 3,
+      "places": {
+        "1": [[816, 7072], [528, 7168], [800, 7424]],
+        "2": [[504, 7112], [552, 7112], [504, 7064], [456, 7112]]
+      },
+      "others": [
+        { "order": 4, "ok": false, "error": "None of these is one of your living units: 999999" }
+      ]
+    }
+    ```
+
+??? example "A factory that keeps producing"
+
+    ```json
+    {
+      "orders": [
+        { "unit_ids": [22467], "command": "repeat", "enabled": true },
+        { "unit_ids": [22467], "command": "produce", "name": "armflash", "count": 10 }
+      ],
+      "then_wait": true
+    }
+    ```
+
+## Commands
+
+{{ table modules/mcp_bridge/README.md # Orders # `command` }}
+
+## Nukes and other missiles
+
+{{ section modules/mcp_bridge/README.md # Missiles }}
