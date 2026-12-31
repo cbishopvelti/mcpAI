@@ -40,11 +40,12 @@ describe("MCP Bridge gadget", function()
 	local isArmyNews ---@type boolean?
 	local hits ---@type integer[][] own units and who hit them
 	local registered ---@type integer? which commands UnitCommand hears of
+	local counted ---@type integer[][] team and how many actions of its client
 
 	local function start(isSynced)
 		gadget, callins, syncActions, stockpileTargets, toUnsynced = {}, {}, {}, {}, {}
 		library, records, runningShown, stops = {}, {}, {}, {}
-		threats, employed, madeRoom, hits, steered = {}, {}, {}, {}, {}
+		threats, employed, madeRoom, hits, counted, steered = {}, {}, {}, {}, {}, {}
 		env = SpecEnv.new({
 			gadget = gadget,
 			gadgetHandler = {
@@ -172,9 +173,14 @@ describe("MCP Bridge gadget", function()
 						ordered[#ordered + 1] = { teamID = teamID, orders = params.orders }
 						local results = {}
 						for i in ipairs(params.orders) do
-							results[i] = { ok = true }
+							results[i] = { ok = params.orders[i].command ~= "nonsense" }
 						end
 						return { results = results }
+					end,
+				},
+				["modules/mcp_bridge/action_count.lua"] = {
+					Send = function(teamID, count)
+						counted[#counted + 1] = { teamID, count }
 					end,
 				},
 				["modules/mcp_bridge/unit_kinds.lua"] = {
@@ -449,6 +455,22 @@ describe("MCP Bridge gadget", function()
 			end
 		end)
 
+		it("counts the orders of a client that the game could carry out", function()
+			start(false)
+			local function give(...)
+				local orders = {}
+				for i, command in ipairs({ ... }) do
+					orders[i] = { unit_ids = { 12 }, command = command }
+				end
+				requests =
+					{ { clientID = 51, teamID = RED, id = 1, method = "give_orders", params = { orders = orders } } }
+				gadget:Update()
+			end
+			give("move", "nonsense", "fight")
+			give("nonsense")
+			assert.same({ { RED, 2 } }, counted)
+		end)
+
 		it("runs scripts, also through a reload of LuaUI, unless the player forbids new ones", function()
 			local function request(method, params)
 				requests = { { clientID = 51, teamID = RED, id = 1, method = method, params = params or {} } }
@@ -670,6 +692,7 @@ describe("MCP Bridge gadget", function()
 					told = delivery.clientID == 51 and delivery or told
 				end
 				assert.same({ done = 2 }, told.message.opening.planned)
+				assert.same({ { RED, 2 } }, counted)
 			end)
 
 			it("leaves a builder alone that has orders by then", function()
