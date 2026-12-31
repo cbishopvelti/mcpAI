@@ -42,12 +42,13 @@ describe("MCP bridge orders", function()
 	local freeFrom ---@type integer nothing can be built west of it
 	local groups ---@type table
 	local directlyOrdered ---@type integer[]
+	local interrupted ---@type string[] groups
 	local missileState ---@type table
 	local queue ---@type table[] what the simulation holds for every unit
 
 	before_each(function()
 		given, blocked, frame, queue, isBuilding = {}, false, 100, {}, false
-		directlyOrdered, freeFrom = {}, 0
+		directlyOrdered, interrupted, freeFrom = {}, {}, 0
 		groups = {
 			getOrderable = function(_, name)
 				if name == "army" then
@@ -57,6 +58,7 @@ describe("MCP bridge orders", function()
 			end,
 			onDirectOrder = function(_, unitIDs)
 				table.append(directlyOrdered, unitIDs)
+				return interrupted
 			end,
 		}
 		units = {
@@ -434,6 +436,15 @@ describe("MCP bridge orders", function()
 		assert.same({}, directlyOrdered)
 		give({ unit_ids = { 13 }, command = "stop" })
 		assert.same({ 13 }, directlyOrdered)
+	end)
+
+	it("tells which groups have the units back, and which do not", function()
+		interrupted = { "army" }
+		local function order(command)
+			return give({ unit_ids = { 13 }, command = command, x = 1, z = 1 })
+		end
+		assert.same({ ok = true, units = 1, returns_to = { "army" } }, order("move"))
+		assert.same({ ok = true, units = 1, taken_from = { "army" } }, order("patrol"))
 	end)
 
 	it("carries on with the other orders after a bad one", function()

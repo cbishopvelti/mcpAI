@@ -297,7 +297,7 @@ estimates without a source.
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `give_orders` | `orders`, a list of up to 100 | `results`, one per order in the same sequence: `ok`, `units` (count), `error`, `skipped`, the IDs that are dead or not the team's, `retreating`, how many of a `group` were left out, and `places` of a `build` order, the `[x, z]` of each building |
+| `give_orders` | `orders`, a list of up to 100 | `results`, one per order in the same sequence: `ok`, `units` (count), `error`, `skipped`, the IDs that are dead or not the team's, `retreating`, how many of a `group` were left out, and `places` of a `build` order, the `[x, z]` of each building. `returns_to` names the groups whose script or standing order has the units back [after the order](#groups-and-standing-orders), and `taken_from` those that do not, because `patrol` and `guard` never end |
 | `plan_opening` | `steps`, a list of up to 20: `name`, `count`, `dx`, `dz` (elmos from the builder, default 0), `then_produce` | `steps` (count). Refused after the first minute. See [below](#the-planned-opening) |
 | `set_group` | `group`, `add`, `remove`, `join_from`, `join_kind`, `retreat`, `attack_when_gathered`, `defend`, `scout`, `avoid_guns`, `balance_economy`, `rebuild`, `claim_metal`, `reclaim`, `cancel`, `disband` | The group, as [below](#groups-and-standing-orders), and `skipped` for the IDs in `add` that are dead or not the team's |
 | `run_script` | `group`, `name`, `code` (Lua, up to 16000 characters; without it, the script `name` of the library runs), `description`, `args` (an object) | `group`, `script`, `not_saved` (why, if the library could not keep it), `state` (`running` or `ended`), `problem`. An error, with the line, when the script fails before its first pause. See [below](#scripts) |
@@ -442,12 +442,13 @@ of `join_kind` (`combat`, the default, or `builder`) join by themselves. A call 
 
 Who goes first:
 
-- A direct order, from the client or from a person who shares the team, wins over standing orders. The unit no longer
-  gathers, defends or scouts until `add` names it again, and one that was retreating does not retreat again before it has
-  recovered. Setting a fire state or another state changes nothing here.
+- A direct order, from the client or from a person who shares the team, wins over standing orders until the unit has
+  carried it out. Once it has been idle for 5 seconds, or 30 after an order from a person, it gathers, defends or scouts
+  again, and goes on retreating if it was. `add`, or a new standing order, has it back at once, and `remove` keeps it
+  where it is. Units on `patrol` or `guard` are never done. Setting a fire state or another state changes nothing here.
 - An order to a `group` leaves out the members that are retreating.
 - `avoid_guns` lets a client's `fight` or `attack` go ahead when it leads to a place within the gun's reach, and stops
-  all else. A unit that a person ordered is left alone until the client orders it again.
+  all else. A unit that carries out a person's order is left alone.
 - Builders stay away while armed enemies, or enemy defences seen earlier, reach the site.
 - A building that the team removes on purpose is no longer rebuilt, and an upgrade takes the place of the old one.
 
@@ -464,6 +465,7 @@ Each group in the results has:
 | `orders` | `{order: count}`, `none` included |
 | `join_from`, `join_kind` | Present when factories feed the group |
 | `standing_orders` | By kind, the fields it was given and how far it is: `retreating` (unit IDs), `gathered` and `on_the_way`, `defenders` and `fighting`, `buildings` (count) and `missing`, `under_way` with `open_spots`, `wrecks_left` or `overdue` places, `guns` known and units `held`, `built` and `building`, and `waiting_for`, why nothing happens |
+| `on_direct_orders` | How many units a direct order keeps from all this, or their IDs when `list_groups` names the group |
 
 `script` is `true` while a script commands the group.
 
@@ -487,7 +489,10 @@ What keeps a script in bounds:
 - It reads through the same queries as its client, within `CallAsTeam`, and orders only units of its group, at most 100
   orders a second. It sends its client at most 5 messages a minute.
 
-A direct order wins over a script as it does over a standing order. `retreat` goes on beside a script, and so does
+A direct order wins over a script as it does over a standing order, and the script has the unit back in the same way. The
+unit then gets the script's last order again, with those queued behind it, because the script may have no reason to repeat
+it. That is left out when one of them is no `move`, `fight`, `patrol`, `guard` or `attack` on a unit. While all units of
+the group are away, on direct orders or retreating, the script pauses. `retreat` goes on beside a script, and so does
 `avoid_guns`, which lets the script have a unit back once it has turned round. A group with another standing order takes
 no script, and a group with a script no other standing order.
 

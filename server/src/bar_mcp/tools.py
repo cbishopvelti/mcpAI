@@ -288,6 +288,10 @@ class GiveOrders(ActingParams):
     To chain orders for a unit, such as several buildings, set `queue: true` on all but the first. Queueing an order the
     unit already has cancels it. Units that have died are left out, and the result lists them in `skipped`; the others
     carry out the order. `retreating` counts the units of a `group` that are left out because they retreat.
+
+    `returns_to` names the groups whose script or standing order takes the units back once they have been idle for 5
+    seconds. To keep them where you sent them, `remove` them from the group. `taken_from` names those that lose the units,
+    since patrol and guard never end: `add` them to give them back.
     """
 
     orders: Annotated[list[Order], Field(min_length=1, max_length=100)]
@@ -431,8 +435,8 @@ class SetGroup(ActingParams):
     - balance_economy: choose open ground, away from where factories let units out.
 
     Direct orders, yours or the player's, go before standing orders. An order to a `group` leaves out the members that are
-    retreating; naming one in `unit_ids` ends its retreat. A unit ordered elsewhere no longer gathers, defends or scouts:
-    `add` it again to have it do so.
+    retreating. A unit that was ordered elsewhere goes back to its standing order 5 seconds after it is done, or 30 after
+    an order from the player. `add` it for that to happen at once, or `remove` it to have it stay.
     """
 
     group: Annotated[str, Field(min_length=1, max_length=40, description="A name you choose, such as army")]
@@ -494,8 +498,9 @@ class RunScript(ActingParams):
     Example: `while #my_units() > 0 do for _, e in ipairs(enemies_near(args.x, args.z, 900)) do if e.range == 0 then
     give_orders({command = "attack", target_id = e.unit_id}) break end end wait(2) end`
 
-    It sees what you see and commands only its group. Direct orders, yours or the player's, go first: they take a unit
-    from the script until you `add` it to the group again. The group keeps retreat and avoid_guns, and no other standing
+    It sees what you see and commands only its group. Direct orders, yours or the player's, go first: they
+    borrow a unit, which goes back to the script's last order when it is done. While all units are away, the script
+    pauses. The group keeps retreat and avoid_guns, and no other standing
     orders.
     """
 
