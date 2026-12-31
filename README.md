@@ -75,6 +75,7 @@ A change to one of these in the game can break the add-on:
 
 - the module loader, `modules/module_handler.lua`, and the shared files that the bridge includes from `common` and `modules`
 - the gadget named "Stockpile control", its `AllowCommand`, and the `ready/wanted` text of its button
+- the gadget named "APM Broadcast", when it sends its figures, and `GG.teamAPM`, where it keeps them
 - the gadget named "AI namer", and the `ainame_` rules params
 - in the lobby, `AiListWindow`, `MakeScriptTXT`, `StartGameFromString` and the rows of `UserHandler`
 

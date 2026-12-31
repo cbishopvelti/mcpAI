@@ -115,6 +115,7 @@ if gadgetHandler:IsSyncedCode() then
 	return
 end
 
+local ActionCount = require("modules/mcp_bridge/action_count")
 local CommanderWatch = require("modules/mcp_bridge/commander_watch")
 local EnemyGroups = require("modules/mcp_bridge/enemy_groups")
 local EnemyMemory = require("modules/mcp_bridge/enemy_memory")
@@ -442,8 +443,25 @@ function methods.compare_strength(teamID, params)
 	return Strength.Compare(teamID, params, views[teamID].groups, views[teamID].enemyGroups:getVisible())
 end
 
+---Gives orders that are the client's own, which count as its actions.
+---@param teamID TeamID
+---@param params table
+---@return table? result
+---@return string? err
+local function giveClientOrders(teamID, params)
+	local result, err = Orders.give_orders(teamID, params, views[teamID].groups)
+	local count = 0
+	for _, order in ipairs(result and result.results or {}) do
+		count = count + (order.ok and 1 or 0)
+	end
+	if count > 0 then
+		ActionCount.Send(teamID, count)
+	end
+	return result, err
+end
+
 function methods.give_orders(teamID, params)
-	return Orders.give_orders(teamID, params, views[teamID].groups)
+	return giveClientOrders(teamID, params)
 end
 
 function methods.set_group(teamID, params)
@@ -879,7 +897,7 @@ local function runPlan(view, frame)
 		return
 	end
 	local orders = PlannedOpening.MakeOrders(steps, builderID, Teams.GetFaction(teamID))
-	local results = assert(Orders.give_orders(teamID, { orders = orders }, view.groups)).results
+	local results = assert(giveClientOrders(teamID, { orders = orders })).results
 	local problems = {}
 	for i, result in ipairs(results) do
 		if not result.ok then
@@ -947,7 +965,7 @@ local function startFactory(view, unitID, unitDefID)
 	for i, item in ipairs(produce) do
 		orders[i] = { unit_ids = { unitID }, command = "produce", name = item.name, count = item.count }
 	end
-	Orders.give_orders(teamID, { orders = orders }, view.groups)
+	giveClientOrders(teamID, { orders = orders })
 end
 
 function gadget:UnitFinished(unitID, unitDefID, unitTeam)

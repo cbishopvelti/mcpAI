@@ -35,6 +35,11 @@ If the chat has ended its turn before the match began, write: *"The match has st
 - **If it stops**, write *"Carry on."* A chat cannot be woken by the game, only by you.
 - **Leave the chat open** until the match is over.
 
+## 5. After the match
+
+**Statistics** at the top of the screen in Beyond All Reason has the actions per minute of each team, also of an AI over MCP. Each order
+that the AI gives counts as one. What its groups and scripts do by themselves does not count.
+
 ## Get help with your own team instead
 
 1. In the skirmish press **Adv Options** (**Options** in Zero-K), open the **AI help** tab, tick **AI help for me** and
