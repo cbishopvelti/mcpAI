@@ -17,6 +17,7 @@ local ClientWatch = require("modules/mcp_bridge/client_watch")
 local Codes = require("modules/mcp_bridge/codes")
 local GameSpeed = require("modules/mcp_bridge/game_speed")
 local Instructions = require("modules/mcp_bridge/instructions")
+local Lessons = require("modules/mcp_bridge/lessons")
 local Listener = require("modules/mcp_bridge/listener")
 local ScriptLibrary = require("modules/mcp_bridge/scripts/library")
 local Seats = require("modules/mcp_bridge/seats")
@@ -24,6 +25,8 @@ local Teams = require("modules/mcp_bridge/teams")
 local UiFacts = require("modules/mcp_bridge/ui_facts")
 
 local library = ScriptLibrary(require("modules/mcp_bridge/scripts/ready_made"))
+
+local lessons = Lessons(UiFacts.IS_ZERO_K)
 
 local PROTOCOL = 2
 local DEFAULT_PORT = 51235
@@ -140,6 +143,7 @@ local function onSeatChanged(clientID, seat)
 			starting = Spring.GetGameFrame() < START_SECONDS * Game.gameSpeed,
 			loaded = loaded,
 			instructions = Instructions.Get(role, role == "ai" and Teams.GetInstructions(seat.teamID) or nil),
+			lessons = lessons.GetForClients(),
 		})
 	else
 		log(client.name .. " has no team")
@@ -252,7 +256,11 @@ local function onRequest(clientID, request)
 	local response = { type = "response", id = request.id, ok = false }
 	local params = request.params or {}
 	local seat = seats:ofClient(clientID)
-	if not seat then
+	if request.method == "save_lessons" and type(params) == "table" then
+		-- by a client without a team too, whose match may just be over
+		response.result, response.error = lessons.Change(params)
+		response.ok = response.result ~= nil
+	elseif not seat then
 		response.error = "You have no team"
 	elseif type(request.method) ~= "string" or type(params) ~= "table" then
 		response.error = "A request needs a method, and an object of params"

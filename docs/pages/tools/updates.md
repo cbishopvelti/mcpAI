@@ -197,6 +197,12 @@ event and every 5 seconds without one, until that time is over. This costs more 
 
 {{ tool set_game_speed }}
 
+## `save_lessons`
+
+For how you look after them, see [lessons between matches](../play/lessons.md).
+
+{{ tool save_lessons }}
+
 ## `leave`
 
 Only with `--chats`. A chat also leaves after 30 minutes without a call, or after 6 hours if it has a code.

@@ -12,7 +12,8 @@ them is the AI. The examples are from a match of Beyond All Reason on the map Su
 | [`join`](updates.md#join) | Take the team of a code |
 | [`wait_for_update`](updates.md#wait_for_update) | Wait until something happens |
 | [`set_updates`](updates.md#set_updates) | Choose when updates come |
-| [`set_game_speed`](updates.md#set_game_speed) | Pause, slow down or speed up |
+| [`set_game_speed`](updates.md#set_game_speed) | Pause, or change the speed, when you ask for it |
+| [`save_lessons`](updates.md#save_lessons) | Keep what it learned for later matches |
 | [`leave`](updates.md#leave) | Leave the game |
 | **[Reading the game](queries.md)** | |
 | [`get_summary`](queries.md#get_summary) | Resources, unit counts and what is idle |
