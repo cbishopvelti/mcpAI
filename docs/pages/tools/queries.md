@@ -22,6 +22,9 @@ None of these tools changes anything in the match.
       "remembered_enemies": { "corhllt": 1, "corwin": 5 },
       "enemy_groups": [
         { "x": 6950, "z": 5300, "units": { "corthud": 13 }, "metal": 1820, "heading": "E", "speed": 45 }
+      ],
+      "remembered_armies": [
+        { "x": 8200, "z": 4100, "units": { "corraid": 7 }, "metal": 1540, "heading": "W", "speed": 50, "last_seen": 512 }
       ]
     }
     ```
@@ -136,6 +139,10 @@ The characters:
     ```
 
 {{ section modules/mcp_bridge/README.md # Comparing strength }}
+
+### Armies that lose
+
+{{ section modules/mcp_bridge/README.md # Armies that lose }}
 
 ## `list_teams`
 

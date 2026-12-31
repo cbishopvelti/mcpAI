@@ -13,11 +13,18 @@ local MAX_ADVANTAGE = 100
 local RANGE_POWER, TURRET_RANGE_POWER = 3, 1
 local MAX_RANGE_FACTOR = 2
 local UNKNOWN_UNIT = "unknown"
+local RECENT_FRAMES = 120 * Game.gameSpeed -- in which an army that went out of sight still counts where it was seen
+local MANY_DOTS = 0.5 -- share of the enemies from which the result is a guess
+local TURRET_MARGIN = 200 -- elmos beyond the range of a turret, for a fight that a group is in or about to be in
+local FRONT_RADIUS = 1200 -- elmos to an enemy, from which a group is about to fight
+local FIGHT_RADIUS = 1500 -- elmos around that place, for enemies and for the group itself
+local HELP_RADIUS = 1000 -- elmos, for others on the team's side
 
 ---@class McpForce
 ---@field units table<string, integer>
 ---@field count integer of the known units
 ---@field unknown integer dots on radar
+---@field standing integer those of them that do not move, so may be buildings
 ---@field metal number
 ---@field range number the longest
 ---@field reach number the sum of each unit's range times its damage
@@ -33,6 +40,7 @@ local function newForce()
 		units = {},
 		count = 0,
 		unknown = 0,
+		standing = 0,
 		metal = 0,
 		range = 0,
 		reach = 0,
@@ -78,7 +86,7 @@ local function readOwn(teamID, params, groups)
 	if params.group ~= nil and params.unit_ids ~= nil then
 		return nil, "Give group or unit_ids, not both"
 	elseif params.group ~= nil then
-		local unitIDs, err = groups:getOrderable(params.group)
+		local unitIDs, err = groups:getOrderable(params.group, true)
 		if not unitIDs then
 			return nil, err --[[@as string]]
 		end
@@ -109,36 +117,93 @@ local function gatherOwn(unitIDs)
 	return force
 end
 
+---What a dot on radar is, if the team remembers a building at that very place.
+---@param teamID TeamID
+---@param contact McpContact
+---@return UnitDefID?
+local function getDefID(teamID, contact)
+	if contact.defID then
+		return contact.defID
+	end
+	local memory = EnemyMemory.Get(teamID, contact.unitID)
+	return memory and memory.x == contact.x and memory.z == contact.z and memory.defID or nil
+end
+
+---The armies that went out of sight so lately that they still count where they were, unless the team sees that they left.
+---@param enemies McpEnemyGroups
+---@return McpRememberedTroop[]
+local function getRecent(enemies)
+	local frame = Spring.GetGameFrame()
+	return table.filterArray(enemies:getRemembered(), function(troop)
+		return frame - troop.frame <= RECENT_FRAMES
+			and not Spring.IsPosInLos(troop.x, Spring.GetGroundHeight(troop.x, troop.z), troop.z)
+	end)
+end
+
 ---The known enemies at the place, and the buildings that can fire at it.
 ---@param teamID TeamID
----@param contacts McpContact[]
+---@param enemies McpEnemyGroups
 ---@param x number
 ---@param z number
 ---@param radius number
+---@param isFight boolean leaves out buildings that do not reach the place, and dots that stand
 ---@return McpForce
-local function gatherEnemies(teamID, contacts, x, z, radius)
+local function gatherEnemies(teamID, enemies, x, z, radius, isFight)
 	local force = newForce()
+	local function isWithin(unitX, unitZ, reach)
+		return math.distance2dSquared(unitX, unitZ, x, z) <= reach * reach
+	end
 	local function add(unitDef, unitX, unitZ, health)
-		local isBuilding = (unitDef.speed or 0) == 0
-		local reach = isBuilding and math.max(radius, unitKinds.GetSurfaceRange(unitDef)) or radius
-		if isArmed(unitDef) and math.distance2dSquared(unitX, unitZ, x, z) <= reach * reach then
+		local reach = radius
+		if (unitDef.speed or 0) == 0 then
+			local range = unitKinds.GetSurfaceRange(unitDef)
+			reach = isFight and range + TURRET_MARGIN or math.max(radius, range)
+		end
+		if isArmed(unitDef) and isWithin(unitX, unitZ, reach) then
 			addUnit(force, unitDef, health)
 		end
 	end
-	for _, contact in ipairs(contacts) do
-		if contact.defID then
+	for _, contact in ipairs(enemies:getVisible()) do
+		local defID = getDefID(teamID, contact)
+		if defID then
 			local health, _, _, _, buildProgress = Spring.GetUnitHealth(contact.unitID)
 			if not buildProgress or buildProgress >= 1 then
-				add(UnitDefs[contact.defID], contact.x, contact.z, health)
+				add(UnitDefs[defID], contact.x, contact.z, health)
 			end
-		elseif
-			EnemyGroups.IsMoving(contact) and math.distance2dSquared(contact.x, contact.z, x, z) <= radius * radius
-		then
-			force.unknown = force.unknown + 1
+		elseif isWithin(contact.x, contact.z, radius) then
+			if EnemyGroups.IsMoving(contact) then
+				force.unknown = force.unknown + 1
+			elseif not isFight then
+				force.unknown, force.standing = force.unknown + 1, force.standing + 1
+			end
 		end
 	end
 	for _, memory in ipairs(EnemyMemory.GetUnseen(teamID)) do
 		add(UnitDefs[memory.defID], memory.x, memory.z)
+	end
+	for _, troop in ipairs(getRecent(enemies)) do
+		if isWithin(troop.x, troop.z, radius) then
+			add(UnitDefs[troop.defID], troop.x, troop.z)
+			-- one of the dots there is probably this unit
+			force.unknown = math.max(force.unknown - 1, 0)
+			force.standing = math.min(force.standing, force.unknown)
+		end
+	end
+	return force
+end
+
+---The armed units of all enemies that the team has seen lately, wherever they are.
+---@param enemies McpEnemyGroups
+---@return McpForce
+local function gatherSeen(enemies)
+	local force = newForce()
+	for _, list in ipairs({ enemies:getVisible(), enemies:getRemembered() }) do
+		for _, enemy in ipairs(list) do
+			local unitDef = UnitDefs[enemy.defID]
+			if unitDef and (unitDef.speed or 0) > 0 and isArmed(unitDef) then
+				addUnit(force, unitDef)
+			end
+		end
 	end
 	return force
 end
@@ -170,19 +235,62 @@ local function getRangeFactor(own, enemy)
 	return math.max(1 / MAX_RANGE_FACTOR, math.min(ratio, MAX_RANGE_FACTOR)) ^ power
 end
 
----Counts each dot on radar as the average of the known units, or of the other side when none is known.
+---@param own McpForce
+---@param enemy McpForce
+---@return number? advantage nil when no enemy can hurt the units
+local function getAdvantage(own, enemy)
+	local ownPower, enemyPower = getPower(own, enemy), getPower(enemy, own)
+	if enemyPower <= 0 then
+		return nil
+	end
+	local advantage = math.min(ownPower / enemyPower * getRangeFactor(own, enemy), MAX_ADVANTAGE)
+	return math.floor(advantage * 100 + 0.5) / 100
+end
+
+---Counts each dot on radar as the average enemy unit seen lately, or as the average of the team's units when there is none.
 ---@param force McpForce
----@param other McpForce
-local function guessUnknown(force, other)
-	local model = force.count > 0 and force or other
-	if force.unknown == 0 or model.count == 0 then
-		return
+---@param own McpForce
+---@param enemies McpEnemyGroups
+---@return boolean isLikeSeen whether it was the former
+local function guessUnknown(force, own, enemies)
+	local seen = gatherSeen(enemies)
+	local model = seen.count > 0 and seen or own
+	if force.unknown > 0 and model.count > 0 then
+		local share = force.unknown / model.count
+		for _, key in ipairs({ "surfaceHealth", "airHealth", "surfaceDamage", "airDamage", "reach", "metal" }) do
+			force[key] = force[key] + model[key] * share
+		end
+		force.units[UNKNOWN_UNIT] = force.unknown
 	end
-	local share = force.unknown / model.count
-	for _, key in ipairs({ "surfaceHealth", "airHealth", "surfaceDamage", "airDamage", "reach" }) do
-		force[key] = force[key] + model[key] * share
+	return seen.count > 0
+end
+
+---What makes the result less than it seems.
+---@param enemy McpForce
+---@param isLikeSeen boolean
+---@param isInSight boolean
+---@return string?
+local function getWarning(enemy, isLikeSeen, isInSight)
+	local total = enemy.count + enemy.unknown
+	if total == 0 then
+		return not isInSight and "You do not see this place. There may be enemies that you do not know of" or nil
+	elseif enemy.unknown < total * MANY_DOTS then
+		return nil
 	end
-	force.units[UNKNOWN_UNIT] = force.unknown
+	local parts = {
+		string.format(
+			"A guess: %d of %d enemies are only dots on radar, each counted as %s",
+			enemy.unknown,
+			total,
+			isLikeSeen and "the average enemy unit you saw lately"
+				or "one of your own units, as you saw no enemy unit lately"
+		),
+	}
+	if enemy.standing > 0 then
+		parts[2] = string.format("%d of them stand still, and may be harmless buildings", enemy.standing)
+	end
+	parts[#parts + 1] = "Scout before you attack"
+	return table.concat(parts, ". ")
 end
 
 ---@param force McpForce
@@ -201,10 +309,10 @@ local Strength = {}
 ---@param teamID TeamID
 ---@param params table
 ---@param groups McpGroups
----@param contacts McpContact[] the enemies in sight or on radar
+---@param enemies McpEnemyGroups
 ---@return table? result
 ---@return string? err
-function Strength.Compare(teamID, params, groups, contacts)
+function Strength.Compare(teamID, params, groups, enemies)
 	local x, z, radius = params.x, params.z, params.radius or DEFAULT_RADIUS
 	if type(x) ~= "number" or type(z) ~= "number" then
 		return nil, "`x` and `z` must be numbers in elmos"
@@ -219,20 +327,101 @@ function Strength.Compare(teamID, params, groups, contacts)
 	if own.count == 0 then
 		return nil, "None of these units is armed and yours"
 	end
-	local enemy = gatherEnemies(teamID, contacts, x, z, radius)
-	guessUnknown(enemy, own)
-	local ownPower, enemyPower = getPower(own, enemy), getPower(enemy, own)
-	local advantage
-	if enemyPower > 0 then
-		advantage = math.floor(math.min(ownPower / enemyPower * getRangeFactor(own, enemy), MAX_ADVANTAGE) * 100 + 0.5)
-			/ 100
-	end
+	local enemy = gatherEnemies(teamID, enemies, x, z, radius, false)
+	local isLikeSeen = guessUnknown(enemy, own, enemies)
+	local isInSight = Spring.IsPosInLos(x, Spring.GetGroundHeight(x, z), z)
 	return {
 		yours = describe(own),
 		enemy = describe(enemy),
-		advantage = advantage,
-		in_sight = Spring.IsPosInLos(x, Spring.GetGroundHeight(x, z), z),
+		advantage = getAdvantage(own, enemy),
+		in_sight = isInSight,
+		warning = getWarning(enemy, isLikeSeen, isInSight),
 	}
+end
+
+---@class McpOdds
+---@field advantage number? nil when no enemy can hurt the units
+---@field enemies table<string, integer>
+
+---How a fight at the place goes on, or would go, for the units that are near it and all on their side who are there.
+---To be called as the team.
+---@param teamID TeamID
+---@param unitIDs UnitID[]
+---@param x number
+---@param z number
+---@param enemies McpEnemyGroups
+---@param areAllThere boolean? counts units that are still far off as if they were there
+---@return McpOdds
+function Strength.Assess(teamID, unitIDs, x, z, enemies, areAllThere)
+	local function getDistance(unitID)
+		local unitX, _, unitZ = Spring.GetUnitPosition(unitID)
+		return math.sqrt(math.distance2dSquared(unitX, unitZ, x, z))
+	end
+	local isCounted = table.toSet(unitIDs)
+	local own = table.filterArray(unitIDs, function(unitID)
+		return areAllThere or getDistance(unitID) <= FIGHT_RADIUS
+	end)
+	for _, unitID in ipairs(Spring.GetUnitsInCylinder(x, z, HELP_RADIUS)) do
+		local unitTeamID = Spring.GetUnitTeam(unitID)
+		if not isCounted[unitID] and unitTeamID and Spring.AreTeamsAllied(unitTeamID, teamID) then
+			local unitDef = UnitDefs[Spring.GetUnitDefID(unitID)]
+			local isTurret = (unitDef.speed or 0) == 0
+			if not isTurret or getDistance(unitID) <= unitKinds.GetSurfaceRange(unitDef) + TURRET_MARGIN then
+				own[#own + 1] = unitID
+			end
+		end
+	end
+	local ownForce, enemy = gatherOwn(own), gatherEnemies(teamID, enemies, x, z, FIGHT_RADIUS, true)
+	guessUnknown(enemy, ownForce, enemies)
+	return { advantage = getAdvantage(ownForce, enemy), enemies = enemy.units }
+end
+
+---Where the units fight, or are about to: the one of them that is nearest to an enemy. To be called as the team.
+---@param teamID TeamID
+---@param unitIDs UnitID[]
+---@param enemies McpEnemyGroups
+---@return number? x nil when no enemy is near
+---@return number? z
+function Strength.FindFront(teamID, unitIDs, enemies)
+	local places = {} ---@type { x: number, z: number }[]
+	for i, unitID in ipairs(unitIDs) do
+		local x, _, z = Spring.GetUnitPosition(unitID)
+		places[i] = { x = x, z = z }
+	end
+	local front
+	local nearest = 1 -- distance, as a share of the enemy's reach
+	local function look(defID, x, z)
+		local reach = FRONT_RADIUS
+		local unitDef = UnitDefs[defID]
+		if unitDef then
+			if not isArmed(unitDef) then
+				return
+			elseif (unitDef.speed or 0) == 0 then
+				reach = unitKinds.GetSurfaceRange(unitDef) + TURRET_MARGIN
+			end
+		end
+		for _, place in ipairs(places) do
+			local share = math.distance2dSquared(place.x, place.z, x, z) / (reach * reach)
+			if share <= nearest then
+				front, nearest = place, share
+			end
+		end
+	end
+	for _, contact in ipairs(enemies:getVisible()) do
+		local defID = getDefID(teamID, contact)
+		if defID or EnemyGroups.IsMoving(contact) then
+			look(defID, contact.x, contact.z)
+		end
+	end
+	for _, memory in ipairs(EnemyMemory.GetUnseen(teamID)) do
+		look(memory.defID, memory.x, memory.z)
+	end
+	for _, troop in ipairs(getRecent(enemies)) do
+		look(troop.defID, troop.x, troop.z)
+	end
+	if front then
+		return front.x, front.z
+	end
 end
 
 return Strength

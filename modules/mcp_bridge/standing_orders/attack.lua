@@ -1,4 +1,5 @@
 local Troops = require("modules/mcp_bridge/standing_orders/troops")
+local Withdraw = require("modules/mcp_bridge/standing_orders/withdraw")
 
 local MAX_COUNT = 500
 
@@ -46,7 +47,7 @@ end
 
 function Attack.tick(troops, order)
 	local gathered, coming = sortByArrival(troops, order)
-	if #gathered < order.count then
+	if #gathered < order.count or not Withdraw.MayAttack(troops, gathered, order.targetX, order.targetZ) then
 		table.append(gathered, coming)
 		local called = table.filterArray(gathered, function(member)
 			return Troops.NeedsSending(troops, member, order.radius, order.x, order.z)

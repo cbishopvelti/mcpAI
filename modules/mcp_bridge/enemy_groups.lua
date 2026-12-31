@@ -1,5 +1,6 @@
 -- Follows the enemies that a team sees or has on radar, to tell where their armies are and which way they go. The engine
 -- gives no speed for an enemy that is only on radar, so that comes from where each was some seconds before.
+-- It also remembers the armies that the team saw and then lost, as a player would. EnemyMemory has the buildings.
 
 local areas = require("modules/mcp_bridge/areas")
 local gameFacts = require("modules/mcp_bridge/game_facts")
@@ -9,6 +10,8 @@ local SAMPLE_FRAMES = 5 * Game.gameSpeed -- a movement is measured over one to t
 local FORGET_FRAMES = 15 * Game.gameSpeed -- after which an enemy that comes back counts as a new one
 local MIN_SPEED = 15 -- elmos per second; places on radar are off by some, so a slower one may be standing
 local MAX_GROUPS = 8
+local REMEMBER_FRAMES = 300 * Game.gameSpeed
+local MAX_REMEMBERED_GROUPS = 5
 local PLACE_STEP = 50 -- elmos
 local HEADINGS = { "E", "SE", "S", "SW", "W", "NW", "N", "NE" }
 local UNKNOWN_UNIT = "unknown"
@@ -25,8 +28,19 @@ local UNKNOWN_UNIT = "unknown"
 ---@field private recent { x: number, z: number, frame: integer }
 ---@field private past { x: number, z: number, frame: integer }?
 
+---@class McpRememberedTroop an enemy unit that was seen, as the team last saw it
+---@field unitID UnitID
+---@field defID UnitDefID
+---@field x number
+---@field z number
+---@field speedX number?
+---@field speedZ number?
+---@field frame integer
+
 ---@class McpEnemyGroups
 ---@field private teamID TeamID
+---@field private remembered table<UnitID, McpRememberedTroop> also those that the team sees now
+---@field private lookFrame integer
 ---@field private contacts table<UnitID, McpContact>
 ---@field private visible McpContact[] by unit ID
 local EnemyGroups = {}
@@ -35,7 +49,18 @@ EnemyGroups.__index = EnemyGroups
 ---@param teamID TeamID
 ---@return McpEnemyGroups
 function EnemyGroups.new(teamID)
-	return setmetatable({ teamID = teamID, contacts = {}, visible = {} }, EnemyGroups)
+	return setmetatable({ teamID = teamID, contacts = {}, visible = {}, remembered = {}, lookFrame = 0 }, EnemyGroups)
+end
+
+---For a saved game, or the next client.
+---@return table<UnitID, McpRememberedTroop>
+function EnemyGroups:export()
+	return self.remembered
+end
+
+---@param remembered table<UnitID, McpRememberedTroop> from export
+function EnemyGroups:import(remembered)
+	self.remembered = remembered
 end
 
 ---@param contact McpContact
@@ -49,43 +74,6 @@ local function measure(contact, frame)
 		local seconds = (frame - past.frame) / Game.gameSpeed
 		contact.speedX, contact.speedZ = (contact.x - past.x) / seconds, (contact.z - past.z) / seconds
 	end
-end
-
----To be called as the team, about once a second.
----@param frame integer
-function EnemyGroups:look(frame)
-	self.visible = {}
-	local gaiaTeamID = Spring.GetGaiaTeamID()
-	for _, unitID in ipairs(Spring.GetAllUnits()) do
-		local unitTeamID = Spring.GetUnitTeam(unitID)
-		if unitTeamID and unitTeamID ~= gaiaTeamID and not Spring.AreTeamsAllied(unitTeamID, self.teamID) then
-			local x, _, z = Spring.GetUnitPosition(unitID)
-			if x then
-				local contact = self.contacts[unitID]
-				if not contact or frame - contact.seenFrame > FORGET_FRAMES then
-					contact = { unitID = unitID, recent = { x = x, z = z, frame = frame } }
-					self.contacts[unitID] = contact
-				end
-				contact.defID = Spring.GetUnitDefID(unitID)
-				contact.x, contact.z, contact.seenFrame = x, z, frame
-				measure(contact, frame)
-				self.visible[#self.visible + 1] = contact
-			end
-		end
-	end
-	for unitID, contact in pairs(self.contacts) do
-		if frame - contact.seenFrame > FORGET_FRAMES then
-			self.contacts[unitID] = nil
-		end
-	end
-	table.sort(self.visible, function(a, b)
-		return a.unitID < b.unitID
-	end)
-end
-
----@return McpContact[] those of the last look
-function EnemyGroups:getVisible()
-	return self.visible
 end
 
 ---@param contact McpContact
@@ -106,6 +94,88 @@ local function isTroop(contact)
 	return isArmed and (unitDef.speed or 0) > 0 and (unitDef.maxWeaponRange or 0) > 0
 end
 
+---@private
+---@param contact McpContact
+---@param frame integer
+function EnemyGroups:remember(contact, frame)
+	if contact.defID and isTroop(contact) then
+		self.remembered[contact.unitID] = {
+			unitID = contact.unitID,
+			defID = contact.defID,
+			x = contact.x,
+			z = contact.z,
+			speedX = contact.speedX,
+			speedZ = contact.speedZ,
+			frame = frame,
+		}
+	end
+end
+
+---To be called when the team has seen it die.
+---@param unitID UnitID
+function EnemyGroups:forget(unitID)
+	self.remembered[unitID] = nil
+end
+
+---The units that the team saw in the last minutes, and does not see or know from its radar now. Nothing here tells when one
+---of them dies out of sight, or that a dot on radar is one of them.
+---@return McpRememberedTroop[] by unit ID
+function EnemyGroups:getRemembered()
+	local troops = {}
+	for _, troop in pairs(self.remembered) do
+		if troop.frame < self.lookFrame then
+			troops[#troops + 1] = troop
+		end
+	end
+	table.sort(troops, function(a, b)
+		return a.unitID < b.unitID
+	end)
+	return troops
+end
+
+---To be called as the team, at least once a second.
+---@param frame integer
+function EnemyGroups:look(frame)
+	self.visible, self.lookFrame = {}, frame
+	local gaiaTeamID = Spring.GetGaiaTeamID()
+	for _, unitID in ipairs(Spring.GetAllUnits()) do
+		local unitTeamID = Spring.GetUnitTeam(unitID)
+		if unitTeamID and unitTeamID ~= gaiaTeamID and not Spring.AreTeamsAllied(unitTeamID, self.teamID) then
+			local x, _, z = Spring.GetUnitPosition(unitID)
+			if x then
+				local contact = self.contacts[unitID]
+				if not contact or frame - contact.seenFrame > FORGET_FRAMES then
+					contact = { unitID = unitID, recent = { x = x, z = z, frame = frame } }
+					self.contacts[unitID] = contact
+				end
+				contact.defID = Spring.GetUnitDefID(unitID)
+				contact.x, contact.z, contact.seenFrame = x, z, frame
+				measure(contact, frame)
+				self:remember(contact, frame)
+				self.visible[#self.visible + 1] = contact
+			end
+		end
+	end
+	for unitID, contact in pairs(self.contacts) do
+		if frame - contact.seenFrame > FORGET_FRAMES then
+			self.contacts[unitID] = nil
+		end
+	end
+	for unitID, troop in pairs(self.remembered) do
+		if frame - troop.frame > REMEMBER_FRAMES then
+			self.remembered[unitID] = nil
+		end
+	end
+	table.sort(self.visible, function(a, b)
+		return a.unitID < b.unitID
+	end)
+end
+
+---@return McpContact[] those of the last look
+function EnemyGroups:getVisible()
+	return self.visible
+end
+
 ---@param speedX number
 ---@param speedZ number
 ---@return string
@@ -121,7 +191,7 @@ local function toPlace(value)
 	return math.floor(value / PLACE_STEP + 0.5) * PLACE_STEP
 end
 
----@param members McpContact[]
+---@param members (McpContact|McpRememberedTroop)[]
 ---@return table
 local function describeGroup(members)
 	local x, z, metal = 0.0, 0.0, 0.0
@@ -149,13 +219,19 @@ local function describeGroup(members)
 	return group
 end
 
+---@param troops (McpContact|McpRememberedTroop)[]
+---@param limit integer
 ---@return table[] groups the strongest first
-function EnemyGroups:describe()
-	local troops = table.filterArray(self.visible, isTroop)
+local function describeGroups(troops, limit)
 	local groups = {}
 	for i, members in ipairs(areas.Gather(troops)) do
 		groups[i] = describeGroup(members)
 		groups[i].size = #members
+		for _, member in ipairs(members) do
+			if member.frame then
+				groups[i].last_seen = math.max(groups[i].last_seen or 0, math.floor(member.frame / Game.gameSpeed))
+			end
+		end
 	end
 	table.sort(groups, function(a, b)
 		if a.metal ~= b.metal then
@@ -167,11 +243,21 @@ function EnemyGroups:describe()
 	end)
 	for i = #groups, 1, -1 do
 		groups[i].size = nil
-		if i > MAX_GROUPS then
+		if i > limit then
 			groups[i] = nil
 		end
 	end
 	return groups
+end
+
+---@return table[] groups the strongest first
+function EnemyGroups:describe()
+	return describeGroups(table.filterArray(self.visible, isTroop), MAX_GROUPS)
+end
+
+---@return table[] groups of those that are out of sight, with where, when and on which way they were last seen
+function EnemyGroups:describeRemembered()
+	return describeGroups(self:getRemembered(), MAX_REMEMBERED_GROUPS)
 end
 
 return EnemyGroups
