@@ -119,6 +119,8 @@ class Inbox:
         self._told_seat: Seat | None = None
         self._told_pick: dict[str, Any] | None = None
         self._told_place: tuple[Any, ...] | None = None
+        self._lessons: Any = None  # from earlier matches
+        self._told_lessons: Any = None
         self._update: dict[str, Any] | None = None
         self._known_summary: dict[str, Any] | None = None
         self._filled = asyncio.Event()
@@ -127,12 +129,16 @@ class Inbox:
     def clear(self) -> None:
         """Forget everything, as if the LLM had just come."""
         self.seat = self.lobby = self._told_seat = self._told_pick = self._told_place = self._update = self._known_summary = None
+        self._lessons = self._told_lessons = None
         self.over_since = None
         self._note_filled()
 
-    def set_seat(self, seat: Seat | None, reason: str = "", lobby: dict[str, Any] | None = None) -> None:
+    def set_seat(
+        self, seat: Seat | None, reason: str = "", lobby: dict[str, Any] | None = None, lessons: Any = None
+    ) -> None:
         """`lobby` is the team that the player picked for the LLM, before the match."""
         self.no_seat_reason = reason
+        self._lessons = lessons
         self.lobby = lobby
         if seat is not None:
             self._told_pick = None
@@ -227,7 +233,7 @@ class Inbox:
             told = {"status": self.no_seat_reason, "lobby": self.lobby}
             place = self._announce("connected in the lobby", self.lobby.get("role"), self.lobby.get("name"))
             plan = {"next_step": PLAN_FIRST} if self.lobby.get("role") == "ai" and not self.has_plan else {}
-            return {"reason": "seat", "seat": place | told | plan}
+            return {"reason": "seat", "seat": place | told | self._take_lessons() | plan}
         if seat is None:
             self._told_place = None
             return {"reason": "seat", "seat": {"problem": self.no_seat_reason}}
@@ -238,7 +244,14 @@ class Inbox:
             told |= {"role": seat.role, "instructions": seat.instructions}
             where = "connected in the match" if seat.loaded is None else "connected in the saved game that they loaded"
             told = self._announce(where, seat.role, seat.team_name, (seat.game_id, seat.loaded)) | told
-        return {"reason": "seat", "seat": told}
+        return {"reason": "seat", "seat": told | self._take_lessons()}
+
+    def _take_lessons(self) -> dict[str, Any]:
+        """The lessons, unless the LLM has read them as they are. They are no news by themselves."""
+        if not self._lessons or self._lessons == self._told_lessons:
+            return {}
+        self._told_lessons = self._lessons
+        return {"lessons": self._lessons}
 
     def _announce(self, where: str, role: Any, name: Any, game_id: Any = None) -> dict[str, str]:
         """What the user should hear when the LLM gets another place, since they cannot see it in the chat."""
@@ -376,8 +389,8 @@ class Game:
         if self._writer is not None and self.reports_activity:
             self._writer.write(encode({"type": "activity", "active": self._calls_running > 0}))
 
-    async def request(self, method: str, params: dict[str, Any]) -> Any:
-        if self._writer is None or self.problem is not None:
+    async def request(self, method: str, params: dict[str, Any], *, needs_team: bool = True) -> Any:
+        if self._writer is None or (needs_team and self.problem is not None):
             raise GameError(self.problem or NO_GAME)
         self._last_id += 1
         request_id = self._last_id
@@ -456,7 +469,7 @@ class Game:
             reason = str(message.get("reason") or "The game gave no reason.")
             logger.info("No team: %s", reason)
             lobby = message.get("lobby")
-            self.inbox.set_seat(None, reason, lobby if isinstance(lobby, dict) else None)
+            self.inbox.set_seat(None, reason, lobby if isinstance(lobby, dict) else None, message.get("lessons"))
             return
         game_id = self._welcome.get("game_id")
         logger.info("Playing team %s", team_id)
@@ -474,7 +487,8 @@ class Game:
                 message.get("instructions"),
                 message.get("loaded"),
                 message.get("starting") is True,
-            )
+            ),
+            lessons=message.get("lessons"),
         )
         is_new = self._planned_game != game_id
         if self._plan and is_new and message.get("starting") is True and message.get("role") != "helper":

@@ -21,6 +21,7 @@ describe("MCP Listener widget", function()
 	local commands ---@type string[]
 	local savedConfig ---@type table?
 	local frame ---@type integer
+	local readLessons ---@type table[]?
 
 	local function start()
 		widget, globals, sent, closed, removed, commands = {}, {}, {}, {}, false, {}
@@ -42,6 +43,21 @@ describe("MCP Listener widget", function()
 			Game = { gameName = "BAR", mapName = "Map" },
 			UnitDefs = {},
 			includes = {
+				["modules/mcp_bridge/lessons.lua"] = function()
+					return function()
+						return {
+							GetForClients = function()
+								return readLessons
+							end,
+							Change = function(params)
+								if params.remove then
+									return nil, "There is no lesson 9"
+								end
+								return { saved = { 1 } }
+							end,
+						}
+					end
+				end,
 				["modules/mcp_bridge/listener.lua"] = {
 					new = function(port, callbacks)
 						listener = callbacks
@@ -165,7 +181,7 @@ describe("MCP Listener widget", function()
 		luaAIs, engineAIs = { [OTHER_AI] = "SimpleAI" }, { [RED] = "NullAI", [BLUE] = "NullAI" }
 		dead, chosenKeys, modOptions, savedConfig = {}, {}, {}, nil
 		ownInstructions = {}
-		frame = 0
+		frame, readLessons = 0, nil
 	end)
 
 	it("warns of each AI over MCP that is not being played, and stops once it is", function()
@@ -418,6 +434,17 @@ describe("MCP Listener widget", function()
 			assert.is_false(request(1, "get_summary").ok)
 			assert.same({}, (select(2, globals.McpTake())))
 		end)
+	end)
+
+	it("gives clients the lessons with their team, and keeps new ones even without a team", function()
+		readLessons = { { id = 1, text = "Scout." } }
+		start()
+		assert.same(readLessons, connect(1).lessons)
+		assert.same({ saved = { 1 } }, request(1, "save_lessons", { add = { { text = "Raid." } } }).result)
+		assert.equal("There is no lesson 9", request(1, "save_lessons", { remove = { 9 } }).error)
+		assert.is_false(request(1, "save_lessons", "x").ok)
+		bridge.Assign(RED, nil)
+		assert.is_true(request(1, "save_lessons", { add = { { text = "Raid." } } }).ok)
 	end)
 
 	describe("set_game_speed", function()

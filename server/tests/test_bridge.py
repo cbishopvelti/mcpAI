@@ -319,7 +319,7 @@ def test_updates_merge_while_the_llm_is_busy():
                 "events": [{"event": "unit_idle"}, {"event": "unit_finished"}, {"event": "game_over"}],
                 "dropped_events": 3,
                 "your_calls": {"steps": 1, "waits_without_news": 0, "calls": {"get_map": 1, "wait_for_update": 1}},
-                "next_step": server_module.GAME_OVER,
+                "next_step": server_module.KEEP_LESSONS + server_module.GAME_OVER,
             }
             assert (await call(client, "wait_for_update", timeout_seconds=0.05))["timed_out"]
 
@@ -491,6 +491,39 @@ def test_a_client_that_never_had_a_team_waits_for_one():
     asyncio.run(scenario())
 
 
+def test_lessons_come_with_a_team_once_and_are_no_news():
+    lessons, more = [{"id": 1, "text": "Scout."}], [{"id": 1, "text": "Scout."}, {"id": 2, "text": "Raid."}]
+
+    async def scenario():
+        game = await FakeGame.start()
+        async with server_for(game.port) as client:
+            player = await game.join()
+            await player.send(in_lobby("Picked.", team=2) | {"lessons": lessons})
+            assert (await call(client, "wait_for_update"))["seat"]["lessons"] == lessons
+            await player.send(in_lobby("Picked.", team=2) | {"lessons": more})
+            assert (await call(client, "wait_for_update", timeout_seconds=0.1))["timed_out"]
+            await player.send(seat(1) | {"lessons": more})
+            assert (await call(client, "wait_for_update"))["seat"]["lessons"] == more
+            await player.send(seat(2, role="helper") | {"lessons": more})
+            assert "lessons" not in (await call(client, "wait_for_update"))["seat"]
+            await player.send(update("game_over"))
+            over = await call(client, "wait_for_update")
+            assert over["next_step"] == server_module.GAME_OVER, "a helper keeps lessons only when asked"
+
+            # The match is over and its team gone, but not what it taught.
+            await player.send(in_lobby("No team."))
+            await call(client, "wait_for_update")
+            asked, kept = await asyncio.gather(
+                player.answer(ok=True, result={"saved": [3]}),
+                call(client, "save_lessons", add=[{"text": "Expand.", "replaces": 2}]),
+            )
+            assert kept == {"saved": [3]}
+            assert asked["params"] == {"add": [{"text": "Expand.", "replaces": 2}]}
+        game.server.close()
+
+    asyncio.run(scenario())
+
+
 def in_lobby(reason, team=None, players=0):
     pick = team and {"role": "ai", "name": "red (1)", "team": team, "players": [{}] * players}
     return {"type": "seat", "reason": reason} | ({"lobby": pick} if pick else {})
@@ -552,7 +585,7 @@ def test_the_llm_waits_for_the_next_match_but_not_for_ever(monkeypatch):
         async with match() as (game, player, client):
             assert "next_step" not in await call(client, "wait_for_update", timeout_seconds=0.05)
             await player.send(update("game_over", reason="event"))
-            assert (await call(client, "wait_for_update"))["next_step"] == server_module.GAME_OVER
+            assert (await call(client, "wait_for_update"))["next_step"] == server_module.KEEP_LESSONS + server_module.GAME_OVER
             await player.send(update("unit_idle", reason="event"))
             result = await call(client, "wait_for_update", timeout_seconds=0.1)
             assert result == {"timed_out": True, "next_step": server_module.NO_NEXT_MATCH_YET}

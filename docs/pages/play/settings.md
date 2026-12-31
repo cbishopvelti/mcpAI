@@ -54,4 +54,5 @@ The lobby and the panel write these into `springsettings.cfg` for you.
 | `MCPPlayerInstructions1`, `2`, … | Your text for the chat that helps you, encoded and cut in pieces |
 | `MCPAiInstructions1`, `2`, … | Your text for all AIs, likewise |
 
-The [script library](scripts.md) is in `LuaUI/Config/MCPScripts.json` in the data folder.
+The [script library](scripts.md) is in `LuaUI/Config/MCPScripts.json` in the data folder, and the [lessons](lessons.md) are
+beside it in `MCPLessons.json`, or `MCPLessonsZeroK.json` for Zero-K.

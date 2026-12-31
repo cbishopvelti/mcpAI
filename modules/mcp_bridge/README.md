@@ -41,6 +41,8 @@ MCP client  <-- stdio -->  server  ---- TCP, 127.0.0.1 -->  widget (LuaUI)  <-->
 | `orders.lua` | Methods that act |
 | `groups.lua` | A client's groups of units, with `set_group` and `list_groups` |
 | `standing_orders.lua`, `standing_orders/` | The kinds of standing orders, a file for each |
+| `lessons.lua` | What clients learned in earlier matches, kept in `LuaUI/Config/MCPLessons.json`, or `MCPLessonsZeroK.json` for Zero-K |
+| `lobby/lessons_window.lua` | The lobby's window for them |
 | `scripts/library.lua` | The scripts that can be run by name, with their records, kept in `LuaUI/Config/MCPScripts.json` |
 | `scripts/ready_made.lua` | The scripts that come with the game |
 | `lobby/scripts_window.lua` | The lobby's window for the library |
@@ -172,6 +174,10 @@ tells the LLM of its team, so that both come in one step.
 match they are in `lobby`, which comes only then. `team` is the side as the
 lobby numbers it. The lobby numbers no teams as the match does, so there is no `team_id` yet.
 
+`lessons` is what clients read of [earlier matches](#lessons), left out when there is nothing: a list of `id`, `text`, and
+`by_player` for those of the player. The server passes them on with the news of a team, and only if they differ from those
+that the LLM read last.
+
 Updates from before a `seat` belong to the earlier team, so the server drops the ones it still holds. An answer to a
 request sent before it may still arrive after it.
 
@@ -183,7 +189,8 @@ request sent before it may still arrive after it.
 {"type":"response","id":7,"ok":false,"error":"Unit 1234 is not visible or does not exist"}
 ```
 
-`id` is an integer the server picks. Answers may come in another order. Without a team, every request fails.
+`id` is an integer the server picks. Answers may come in another order. Without a team, every request fails but `save_lessons`,
+which the lobby answers too.
 
 ### Activity, server to widget
 
@@ -326,6 +333,7 @@ estimates without a source.
 | `stop_script` | `group` | `group`, `state` (`stopped`) |
 | `set_updates` | `interval_seconds` (5 to 600), `min_gap_seconds` (1 to 120), `wake_on` (event names), `micro_seconds` (0 to 300: for that long, an interval of 5 and a gap of 1, then as before); each optional | The settings now in force |
 | `set_game_speed` | `speed` (0.1 to 20), `paused` (boolean); each optional | `requested`, the params as applied. Refused while more than one client has a team, or the client plays another team than the local player's while that player is in the game |
+| `save_lessons` | `add`, a list of `text` (up to 240 characters) and `replaces` (an ID), and `remove`, a list of IDs; one of the two at least | `saved`, the IDs of those in `add`, and `room_for`, how many more there is room for. An error, with nothing changed, when one of them can't be done. See [below](#lessons) |
 
 An order is `{"unit_ids": [..], "command": "..", "queue": false}` plus the fields its command needs. `group`, a name,
 can stand in place of `unit_ids`. `queue: true`
@@ -617,6 +625,17 @@ for every change. The player can edit, rename, delete and turn off scripts in th
 A client cannot replace a script of the game or of the player, nor use one that is turned off.
 
 The panel shows the scripts that run for the player's allies, not for enemies, and can stop them.
+
+### Lessons
+
+A chat forgets a match when the next one is played in another chat. So a client can keep short lessons, which every client
+gets in its `seat`. The server asks for them in the update with `game_over`, except of a helper, which does only what the player asks.
+
+Clients read up to 12, of up to 240 characters each, because they read them again at every step. When there is no room, a
+client has to replace, merge or remove some, and the error shows it those there are. The player can edit, add, delete and turn off lessons in the
+lobby, 40 at most with those turned off. A client cannot change those that the player wrote or edited, nor bring back one that is turned off.
+
+The match and the lobby share the file, so each reads it anew for every change.
 
 ## Saved games
 

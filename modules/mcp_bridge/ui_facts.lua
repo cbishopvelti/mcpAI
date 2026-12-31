@@ -1,6 +1,6 @@
 -- What only LuaUI knows of the game, here for Beyond All Reason. zero_k/ui_facts.lua stands in for this file in Zero-K.
 
-local UiFacts = {}
+local UiFacts = { IS_ZERO_K = false }
 
 ---@class McpSpotFinder
 ---@field isMetalMap boolean

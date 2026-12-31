@@ -72,7 +72,7 @@ uv run --directory /path/to/games/mcpAI.sdd/server bar-mcp --install-lobby
 ```
 
 This finds the BAR data folder, the one that holds `games` and `LuaMenu`, when the repository is its `games/mcpAI.sdd`. Else
-give the folder at the end of the command. It copies twelve files into `LuaMenu`, and turns on `loadLocalWidgets` in
+give the folder at the end of the command. It copies fourteen files into `LuaMenu`, and turns on `loadLocalWidgets` in
 `LuaMenu/Config/IGL_data.lua`, which lets the lobby load every widget in `LuaMenu/Widgets`. Run it again after updating
 the repository. To remove the add-on, delete `LuaMenu/Widgets/gui_mcp_ai_list.lua` and `LuaMenu/mcp_bridge`.
 
