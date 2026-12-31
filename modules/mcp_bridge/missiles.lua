@@ -2,6 +2,7 @@
 -- building them up to the number wanted. Queries here run as the team, so they tell only what it may see.
 
 local enemyMemory = require("modules/mcp_bridge/enemy_memory")
+local gameFacts = require("modules/mcp_bridge/game_facts")
 
 ---@class McpMissile
 ---@field weaponDefID WeaponDefID
@@ -25,15 +26,29 @@ local function readMissile(unitDef)
 				limit = tonumber(weaponDef.customParams.stockpilelimit) or DEFAULT_LIMIT,
 				launchWith = weaponDef.manualFire and (unitDef.canManualFire and "dgun" or "attack") or nil,
 				isNuke = weaponDef.targetable == 1,
-				cover = isInterceptor and weaponDef.coverageRange or nil,
+				cover = isInterceptor and gameFacts.GetCover(weaponDef) or nil,
 			}
 		end
 	end
 end
 
+---How far from the unit a target may be for it to stop a nuke. In some games it needs no stock for that.
+---@param unitDef UnitDef
+---@return number?
+local function readCover(unitDef)
+	for _, weapon in ipairs(unitDef.weapons or {}) do
+		local weaponDef = WeaponDefs[weapon.weaponDef]
+		if (tonumber(weaponDef.interceptor) or 0) > 0 then
+			return gameFacts.GetCover(weaponDef)
+		end
+	end
+end
+
 local missiles = {} ---@type table<UnitDefID, McpMissile>
+local covers = {} ---@type table<UnitDefID, number>
 for unitDefID, unitDef in pairs(UnitDefs) do
 	missiles[unitDefID] = readMissile(unitDef)
+	covers[unitDefID] = readCover(unitDef)
 end
 
 local Missiles = {}
@@ -75,13 +90,13 @@ end
 function Missiles.DescribeType(unitDefID)
 	local missile = missiles[unitDefID]
 	if not missile then
-		return nil
+		return covers[unitDefID] and { anti_nuke_range = covers[unitDefID] }
 	end
-	local weaponDef = WeaponDefs[missile.weaponDefID]
+	local metal, energy, seconds = gameFacts.GetMissileCost(UnitDefs[unitDefID], WeaponDefs[missile.weaponDefID])
 	return {
-		metal_cost = weaponDef.metalCost,
-		energy_cost = weaponDef.energyCost,
-		seconds = math.floor(weaponDef.stockpileTime / Game.gameSpeed + 0.5),
+		metal_cost = metal,
+		energy_cost = energy,
+		seconds = math.floor(seconds + 0.5),
 		limit = missile.limit,
 		launch_with = missile.launchWith,
 		anti_nuke_range = missile.cover,
@@ -112,7 +127,7 @@ end
 function Missiles.FindCover(teamID, x, z)
 	local counts
 	local function add(unitDefID, unitX, unitZ)
-		local cover = missiles[unitDefID] and missiles[unitDefID].cover
+		local cover = covers[unitDefID]
 		if cover and unitX and math.distance2dSquared(x, z, unitX, unitZ) < cover * cover then
 			local name = UnitDefs[unitDefID].name
 			counts = counts or {}

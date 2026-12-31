@@ -28,5 +28,5 @@ def test_leaves_a_folder_alone_that_it_does_not_know(tmp_path, config):
         install(tmp_path)
     assert not (tmp_path / "LuaMenu" / "Widgets").exists()
     config.unlink()
-    with pytest.raises(InstallError, match="Start the BAR lobby"):
+    with pytest.raises(InstallError, match="Start the lobby"):
         install(tmp_path)

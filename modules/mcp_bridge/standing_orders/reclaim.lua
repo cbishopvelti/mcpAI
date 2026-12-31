@@ -1,4 +1,5 @@
 local Construction = require("modules/mcp_bridge/standing_orders/construction")
+local GameFacts = require("modules/mcp_bridge/game_facts")
 local Troops = require("modules/mcp_bridge/standing_orders/troops")
 
 local GAME_SPEED = Game.gameSpeed
@@ -100,7 +101,7 @@ end
 
 function Reclaim.tick(troops, order)
 	checkTrips(troops, order)
-	local metal, storage = Spring.GetTeamResources(troops.teamID, "metal")
+	local metal, storage = GameFacts.GetResource(troops.teamID, "metal")
 	order.isFull = metal > storage * FULL
 	if order.isFull then
 		return

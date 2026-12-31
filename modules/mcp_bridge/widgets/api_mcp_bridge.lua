@@ -21,6 +21,7 @@ local Listener = require("modules/mcp_bridge/listener")
 local ScriptLibrary = require("modules/mcp_bridge/scripts/library")
 local Seats = require("modules/mcp_bridge/seats")
 local Teams = require("modules/mcp_bridge/teams")
+local UiFacts = require("modules/mcp_bridge/ui_facts")
 
 local library = ScriptLibrary(require("modules/mcp_bridge/scripts/ready_made"))
 
@@ -297,17 +298,9 @@ local function deliver(clientID, message, seatID)
 	end
 end
 
----@param unitDefID UnitDefID
----@return string title
----@return string description
-local function getUnitText(unitDefID)
-	local unitDef = UnitDefs[unitDefID]
-	return unitDef.translatedHumanName or unitDef.name, unitDef.translatedTooltip or ""
-end
-
 ---@return { isMetalMap: boolean, metal: McpSpot[], geo: McpSpot[] }? spots nil until they are known
 local function getSpots()
-	local finder = WG.resource_spot_finder
+	local finder = UiFacts.GetSpotFinder()
 	if not finder then
 		return nil
 	end
@@ -328,7 +321,7 @@ end
 ---@param facing integer
 ---@return { x: number, z: number }[] positions with the full yield, whether or not something is in the way
 local function getSpotPositions(isMetal, index, unitDefID, facing)
-	local finder = WG.resource_spot_finder
+	local finder = UiFacts.GetSpotFinder()
 	local spot = (isMetal and finder.allMetalSpots or finder.allGeoSpots)[index]
 	return finder.GetBuildingPositions(spot, unitDefID, facing, false)
 end
@@ -401,7 +394,7 @@ local GADGET_FUNCTIONS = {
 	McpShowScripts = showScripts,
 	McpTake = take,
 	McpDeliver = deliver,
-	McpGetUnitText = getUnitText,
+	McpGetUnitText = UiFacts.GetUnitText,
 	McpGetSpots = getSpots,
 	McpGetSpotPositions = getSpotPositions,
 }

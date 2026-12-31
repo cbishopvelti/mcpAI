@@ -54,7 +54,7 @@ StandingOrder = Literal[
 X = Annotated[float, Field(description="Elmos from the west edge")]
 Z = Annotated[float, Field(description="Elmos from the north edge")]
 Radius = Annotated[float, Field(gt=0, description="Elmos")]
-UnitName = Annotated[str, Field(description="Internal unit name, such as armcom")]
+UnitName = Annotated[str, Field(description="Internal unit name, such as armcom in Beyond All Reason or factorycloak in Zero-K")]
 Code = Annotated[
     str,
     BeforeValidator(lambda code: str(code).strip() if isinstance(code, str | int) else code),
@@ -340,8 +340,8 @@ class BalanceEconomy(Params):
     x: X
     z: Z
     radius: Annotated[float, Field(gt=0, le=2000, description="Elmos")]
-    power: Annotated[str | None, Field(description="Such as armsolar")] = None
-    build_power: Annotated[str | None, Field(description="Such as armnanotc")] = None
+    power: Annotated[str | None, Field(description="Energy building")] = None
+    build_power: Annotated[str | None, Field(description="Construction turret or factory")] = None
     limit: Annotated[int | None, Field(ge=1, le=100, description="Buildings until it ends. Default 10")] = None
 
 
@@ -357,7 +357,7 @@ class Rebuild(Params):
 class ClaimMetal(Params):
     """Builders put an extractor on every free metal spot in the area, nearest first."""
 
-    name: Annotated[str, Field(description="Extractor to build, such as armmex")]
+    name: Annotated[str, Field(description="Extractor to build")]
     x: X
     z: Z
     radius: Radius

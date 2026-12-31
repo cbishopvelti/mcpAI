@@ -17,6 +17,9 @@ function widget:GetInfo()
 	}
 end
 
+-- the lobby of Zero-K has it only as a library
+Json = Json or VFS.Include("libs/json.lua")
+
 local ClientNames = VFS.Include("LuaMenu/mcp_bridge/client_names.lua", nil, VFS.RAW)
 local ClientSetup = VFS.Include("LuaMenu/mcp_bridge/client_setup.lua", nil, VFS.RAW)
 local Codes = VFS.Include("LuaMenu/mcp_bridge/codes.lua", nil, VFS.RAW)
@@ -31,6 +34,7 @@ local DEFAULT_PORT = 51235
 local AI_NAME = "AI over MCP"
 local ROW_ID = "mcp:any"
 local SETTINGS_IMAGE = "LuaMenu/images/settings.png" -- the cog that the lobby has beside its own AIs
+local SETTINGS_IMAGE_ZERO_K = "LuaMenu/widgets/chobby/images/settings.png"
 local FIRST_POSITION = 0.5 -- in the lobby's order of AIs, where the first has 1
 local SETUP_HELP = [[
 Connect an AI over MCP
@@ -86,6 +90,7 @@ local listener ---@type McpListener
 local clients = {} ---@type table<integer, McpLobbyClient> by connection
 local lastUpdate ---@type userdata? an engine timer
 local hasRow = setmetatable({}, { __mode = "k" }) ---@type table<table, boolean> by Choose AI window
+local openedBy ---@type "SetAllyTeam"|"SetLobbyAndAllyTeam" what the lobby calls when it opens the Choose AI window
 local originalSetAllyTeam ---@type function?
 local helper ---@type McpHelper
 local selector ---@type table? on the player's own row
@@ -97,6 +102,21 @@ local originalStartFromString ---@type function?
 ---@return table lobby the one that holds the skirmish
 local function getLobby()
 	return WG.LibLobby.localLobby
+end
+
+---@return boolean
+local function isZeroK()
+	return openedBy == "SetLobbyAndAllyTeam"
+end
+
+---@return string classname of the buttons in lists
+local function getButtonClass()
+	return isZeroK() and "button_rounded" or "button_small"
+end
+
+---@return string
+local function getGameTitle()
+	return isZeroK() and "Zero-K" or "Beyond All Reason"
 end
 
 ---@return string code that no team has
@@ -139,7 +159,8 @@ end
 ---@param side integer?
 ---@return string?
 local function getFaction(side)
-	local data = side and WG.Chobby.Configuration:GetSideById(side)
+	local Configuration = WG.Chobby.Configuration
+	local data = side and Configuration.GetSideById and Configuration:GetSideById(side)
 	return data and data.name
 end
 
@@ -462,7 +483,7 @@ local function fillConnectWindow()
 	local role = window.aiName and "ai" or "helper"
 	addText(15, 30, 3, "Connect a chat to " .. (window.aiName or "your own player"))
 	if not clientName then
-		local message = ClientSetup.GetMessage(clientKey, role)
+		local message = ClientSetup.GetMessage(clientKey, role, getGameTitle())
 		addText(60, 40, 4, "Code: " .. clientKey)
 		addText(110, 160, 2, CODE_HELP:format(message))
 		addText(265, 60, 2, waiting ~= "" and WITHOUT_CODE:format(waiting) or WAITING)
@@ -498,9 +519,20 @@ end
 ---@param window table
 local function addAi(window)
 	local code = newCode()
+	local lobby = getLobby()
+	local isOld = {}
+	for _, aiName in ipairs(lobby.battleAis) do
+		isOld[aiName] = true
+	end
 	window:AddAi(AI_NAME, Picks.AI, nil, { mcp_client = code })
 	window:HideWindow()
-	local aiName = Picks.GetAis(getLobby())[code]
+	for _, aiName in ipairs(lobby.battleAis) do
+		-- the lobby of Zero-K drops the options
+		if not isOld[aiName] and not Picks.GetKey(lobby, aiName) then
+			Picks.SetKey(lobby, aiName, code)
+		end
+	end
+	local aiName = Picks.GetAis(lobby)[code]
 	if aiName then
 		showConnect(aiName)
 	end
@@ -520,7 +552,7 @@ local function newButton(x, width, tooltip, onClick)
 		width = width,
 		height = "100%",
 		caption = "",
-		classname = "button_small",
+		classname = getButtonClass(),
 		objectOverrideFont = WG.Chobby.Configuration:GetFont(3),
 		tooltip = tooltip,
 		OnClick = { onClick },
@@ -541,7 +573,7 @@ local function newSetupButton(window)
 		y = "10%",
 		width = "80%",
 		height = "80%",
-		file = SETTINGS_IMAGE,
+		file = isZeroK() and SETTINGS_IMAGE_ZERO_K or SETTINGS_IMAGE,
 		parent = button,
 	})
 	return button
@@ -674,7 +706,7 @@ local function updateCodeButtons()
 					height = 22,
 					padding = { 0, 0, 0, 0 },
 					caption = caption,
-					classname = "button_small",
+					classname = getButtonClass(),
 					objectOverrideFont = WG.Chobby.Configuration:GetFont(1),
 					tooltip = "The chat that plays this AI, or the code with which one can join",
 					OnMouseDown = { -- the row keeps a click from completing
@@ -755,7 +787,7 @@ local function greet(peerID, hello)
 	end
 	local client = { clientKey = hello.client_key, name = ClientNames.MakeUnique(hello.name, isTaken) }
 	clients[peerID] = client
-	send(peerID, { type = "welcome", protocol = PROTOCOL, game_id = "lobby", game = "Beyond All Reason lobby" })
+	send(peerID, { type = "welcome", protocol = PROTOCOL, game_id = "lobby", game = getGameTitle() .. " lobby" })
 	sendSeat(peerID, client)
 end
 
@@ -795,6 +827,21 @@ end
 --------------------------------------------------------------------------------
 -- Callins ---------------------------------------------------------------------
 
+---Adds what the lobby of Zero-K leaves out.
+---@param lobby table
+---@param script table
+local function completeScript(lobby, script)
+	for key, ai in pairs(script) do
+		if key:find("^ai%d+$") then
+			local status = lobby:GetUserBattleStatus(ai.Name)
+			ai.Options = status and status.aiOptions
+		end
+	end
+	-- Zero-K keeps path finding from Lua code because it can break the synchronization between players, and here is one
+	script.modoptions = Spring.Utilities.CopyTable(script.modoptions or {})
+	script.modoptions.luapathrequest = 1
+end
+
 function widget:Initialize()
 	if not WG.Chobby or not WG.Chobby.AiListWindow or not WG.LibLobby then
 		Spring.Echo("[MCP AI List] this lobby has no Choose AI window that the add-on knows")
@@ -804,8 +851,9 @@ function widget:Initialize()
 	resetHelper()
 	-- The lobby calls this each time it opens the window, which it otherwise keeps.
 	local AiListWindow = WG.Chobby.AiListWindow
-	originalSetAllyTeam = AiListWindow.SetAllyTeam
-	function AiListWindow:SetAllyTeam(...)
+	openedBy = AiListWindow.SetAllyTeam and "SetAllyTeam" or "SetLobbyAndAllyTeam"
+	originalSetAllyTeam = AiListWindow[openedBy]
+	AiListWindow[openedBy] = function(self, ...)
 		originalSetAllyTeam(self, ...)
 		if offersMcp(self.lobby) then
 			listen()
@@ -818,6 +866,9 @@ function widget:Initialize()
 	function localLobby:MakeScriptTXT(script, ...)
 		if script.gametype and VFS.HasArchive(ClientSetup.ARCHIVE) then
 			script.mutator0 = ClientSetup.ARCHIVE
+			if isZeroK() then
+				completeScript(self, script)
+			end
 		end
 		return originalMakeScript(self, script, ...)
 	end
@@ -835,7 +886,7 @@ end
 
 function widget:Shutdown()
 	if originalSetAllyTeam then
-		WG.Chobby.AiListWindow.SetAllyTeam = originalSetAllyTeam
+		WG.Chobby.AiListWindow[openedBy] = originalSetAllyTeam
 		WG.LibLobby.localLobby.MakeScriptTXT = originalMakeScript
 		WG.LibLobby.localLobby.StartGameFromString = originalStartFromString
 		WG.LibLobby.localLobby:RemoveListener("OnBattleAboutToStart", onBattleAboutToStart)

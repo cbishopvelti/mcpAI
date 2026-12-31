@@ -80,9 +80,12 @@ if gadgetHandler:IsSyncedCode() then
 		end
 	end
 
+	local isFlying = {} ---@type table<ProjectileID, true>
+
 	function gadget:ProjectileCreated(projectileID, ownerID, weaponDefID)
 		local ownerDefID = isTracked[weaponDefID] and ownerID and Spring.GetUnitDefID(ownerID)
 		if ownerDefID then
+			isFlying[projectileID] = true
 			local x, z
 			local targetType, target = Spring.GetProjectileTarget(projectileID)
 			if type(target) == "table" then
@@ -94,8 +97,10 @@ if gadgetHandler:IsSyncedCode() then
 		end
 	end
 
-	function gadget:ProjectileDestroyed(projectileID, _, weaponDefID)
-		if isTracked[weaponDefID] then
+	-- Zero-K tells gadgets only the first argument
+	function gadget:ProjectileDestroyed(projectileID)
+		if isFlying[projectileID] then
+			isFlying[projectileID] = nil
 			SendToUnsynced("mcpMissileEnded", projectileID, Spring.GetProjectilePosition(projectileID))
 		end
 	end
@@ -105,6 +110,7 @@ end
 local EnemyMemory = require("modules/mcp_bridge/enemy_memory")
 local FactoryExits = require("modules/mcp_bridge/factory_exits")
 local Flights = require("modules/mcp_bridge/missile_flights")
+local GameFacts = require("modules/mcp_bridge/game_facts")
 local Groups = require("modules/mcp_bridge/groups")
 local Orders = require("modules/mcp_bridge/orders")
 local Queries = require("modules/mcp_bridge/queries")
@@ -545,7 +551,7 @@ end
 ---@param frame integer
 local function recordNews(view, frame)
 	for _, resource in ipairs(RESOURCES) do
-		local current, storage = Spring.GetTeamResources(view.seat.teamID, resource)
+		local current, storage = GameFacts.GetResource(view.seat.teamID, resource)
 		if current and storage then
 			view.updates:checkResource(resource, current, storage, frame)
 		end

@@ -18,6 +18,8 @@ MCP client  <-- stdio -->  server  ---- TCP, 127.0.0.1 -->  widget (LuaUI)  <-->
 - Only a widget from an archive gets `socket`; a copy in the user's `LuaUI/Widgets` does not.
 - The game knows nothing of the bridge. The engine loads this repository on top of it, as a mutator: see the
   [main README](../../README.md#how-it-reaches-the-game).
+- What the bridge must know of the game itself is in `game_facts.lua` and `ui_facts.lua`. In Zero-K, `zero_k/env.lua` puts the
+  files of `zero_k` in their place, and gives the rest what it uses of BAR's shared code.
 
 | File | Holds |
 | --- | --- |

@@ -1,8 +1,7 @@
+local gameFacts = require("modules/mcp_bridge/game_facts")
 local weaponInfo = require("common/weapons")
 
 ---@alias MCPUnitKind "builder"|"factory"|"combat"|"building"|"economy"
-
-local ECONOMY_GROUPS = { energy = true, metal = true }
 
 local kinds = {} ---@type table<UnitDefID, MCPUnitKind>
 
@@ -22,12 +21,12 @@ local function classify(unitDef)
 	local isMobile = (unitDef.speed or 0) > 0
 	if unitDef.isFactory then
 		return "factory"
-	elseif not isMobile and ECONOMY_GROUPS[unitDef.customParams.unitgroup] then
+	elseif not isMobile and gameFacts.IsEconomy(unitDef) then
 		return "economy"
 	elseif
 		unitDef.buildSpeed > 0
 		and (unitDef.buildOptions[1] or unitDef.canAssist or unitDef.canResurrect)
-		and not unitDef.customParams.isairbase
+		and not gameFacts.IsAirPad(unitDef)
 	then
 		return "builder"
 	elseif isMobile then
@@ -78,19 +77,12 @@ local function getDamagePerSecond(unitDef)
 end
 
 ---@param unitDef UnitDef
----@return integer
-local function getTechLevel(unitDef)
-	return tonumber(unitDef.customParams.techlevel) or 1
-end
-
----@param unitDef UnitDef
 ---@return number range at which it hits anything but aircraft, 0 when it cannot; without weapons that must be stocked
 local function getSurfaceRange(unitDef)
 	local range = 0
 	for _, weapon in ipairs(unitDef.weapons) do
 		local weaponDef = WeaponDefs[weapon.weaponDef]
-		local targets = weapon.onlyTargets
-		local isAntiAir = next(targets) == "vtol" and next(targets, "vtol") == nil
+		local isAntiAir = gameFacts.HitsOnlyAircraft(weapon.onlyTargets)
 		if isGun(weaponDef) and not isAntiAir and not weaponDef.stockpile then
 			range = math.max(range, weaponDef.range)
 		end
@@ -100,7 +92,6 @@ end
 
 return {
 	GetKind = getKind,
-	GetTechLevel = getTechLevel,
 	NeedsOrders = needsOrders,
 	GetDamagePerSecond = getDamagePerSecond,
 	IsGun = isGun,

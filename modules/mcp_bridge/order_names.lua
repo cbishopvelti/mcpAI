@@ -19,11 +19,22 @@ local ORDER_NAMES = {
 	[CMD.STOP] = "stop",
 	[CMD.WAIT] = "wait",
 	[CMD.SELFD] = "self_destruct",
-	[GameCMD.RAW_MOVE] = "move",
-	[GameCMD.AREA_ATTACK_GROUND] = "attack",
-	[GameCMD.TRANSPORT_AREA_LOAD] = "load",
-	[GameCMD.TRANSPORT_LOAD_UNIT] = "load",
 }
+
+-- Not every game has all of these.
+for name, orderName in pairs({
+	RAW_MOVE = "move",
+	RAW_BUILD = "move",
+	AREA_ATTACK_GROUND = "attack",
+	TRANSPORT_AREA_LOAD = "load",
+	TRANSPORT_LOAD_UNIT = "load",
+	EXTENDED_LOAD = "load",
+	EXTENDED_UNLOAD = "unload",
+}) do
+	if GameCMD[name] then
+		ORDER_NAMES[GameCMD[name]] = orderName
+	end
+end
 
 ---@param commandID integer
 ---@param isFactoryQueue boolean
