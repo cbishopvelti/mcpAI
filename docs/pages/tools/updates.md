@@ -125,6 +125,11 @@ waiting at that moment, or waits later.
 110 seconds at most, unless the AI gives another time up to 120. With `--chats` it waits 30 seconds until the chat has a team,
 and while several chats play. When nothing came, the result is `{"timed_out": true}`.
 
+### After the match
+
+The update with `game_over` has a `next_step`: say how the match went, and go on waiting. So the chat is there when you start
+the next match, with the same AI in the lobby. After 15 minutes without one, it asks you to write when you have started a match, and stops.
+
 ### `then_wait`
 
 `give_orders`, `set_group` and `run_script` can wait too: with `then_wait: true` they return the next update under `update`. This saves a
