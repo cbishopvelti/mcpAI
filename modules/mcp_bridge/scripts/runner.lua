@@ -44,6 +44,8 @@ local NO_GROUPS = { onDirectOrder = function() end } --[[@as McpGroups]]
 ---@class McpScript
 ---@field group string
 ---@field name string
+---@field code string
+---@field args table
 ---@field sandbox McpSandbox
 ---@field startedFrame integer
 ---@field wakeFrame number
@@ -268,34 +270,16 @@ function Scripts:run(params)
 		end
 		code = saved.code
 	end
-	local script = {
-		group = group,
-		name = params.name,
-		startedFrame = frame,
-		wakeFrame = frame,
-		orders = 0,
-		orderSecond = 0,
-		messageFrames = {},
-		milliseconds = 0,
-		slowest = 0,
-	}
-	local function shouldPause()
-		return script.orders >= MAX_ORDERS_PER_SECOND or getMilliseconds(script.sliceStart) > MAX_SLICE
-	end
-	local sandbox, syntaxErr =
-		Sandbox.new(code, self:getFunctions(script), { args = params.args or {} }, EVENTS, shouldPause)
-	if not sandbox then
+	local script, syntaxErr = self:load(group, params.name, code, params.args or {})
+	if not script then
 		return nil, syntaxErr
 	end
-	script.sandbox = sandbox
-	self.byGroup[group] = script
 	local notSaved = params.code and self.library.save(params.name, params.description, code)
 	self:count(script.name, "runs", 1)
 	if not self.usedNames[script.name] then
 		self.usedNames[script.name] = true
 		self:count(script.name, "matches", 1)
 	end
-	self.groups:setScripted(group, true)
 	-- its first steps, so that most mistakes show in the answer to the call that made them
 	local state, reason = self:step(script, frame)
 	if state == "failed" then
@@ -308,6 +292,77 @@ function Scripts:run(params)
 		problem = script.problem,
 		not_saved = notSaved,
 	}
+end
+
+---Gives the group a script that has yet to take its first step.
+---@private
+---@param group string
+---@param name string
+---@param code string
+---@param args table
+---@return McpScript? script
+---@return string? err
+function Scripts:load(group, name, code, args)
+	local frame = Spring.GetGameFrame()
+	local script = {
+		group = group,
+		name = name,
+		code = code,
+		args = args,
+		startedFrame = frame,
+		wakeFrame = frame,
+		orders = 0,
+		orderSecond = 0,
+		messageFrames = {},
+		milliseconds = 0,
+		slowest = 0,
+	}
+	local function shouldPause()
+		return script.orders >= MAX_ORDERS_PER_SECOND or getMilliseconds(script.sliceStart) > MAX_SLICE
+	end
+	local sandbox, err = Sandbox.new(code, self:getFunctions(script), { args = args }, EVENTS, shouldPause)
+	if not sandbox then
+		return nil, err
+	end
+	script.sandbox = sandbox
+	self.byGroup[group] = script
+	self.groups:setScripted(group, true)
+	return script
+end
+
+---For a saved game.
+---@return table state without the code
+---@return table<string, string> codes by group
+function Scripts:export()
+	local running, codes = {}, {}
+	for group, script in pairs(self.byGroup) do
+		running[group] = { name = script.name, args = script.args }
+		codes[group] = script.code
+	end
+	return { running = running, usedNames = self.usedNames }, codes
+end
+
+---Starts the scripts of a saved game from their beginning, since how far they were cannot be saved. To be called after the
+---groups have been imported.
+---@param state table from export
+---@param codes table<string, string>
+function Scripts:import(state, codes)
+	self.usedNames = state.usedNames
+	for _, group in ipairs(table.sortedKeys(state.running)) do
+		local kept = state.running[group]
+		local inLibrary = self.library.get(kept.name)
+		local problem
+		if inLibrary and not inLibrary.isEnabled then
+			problem = "The player turned the script off"
+		elseif not codes[group] then
+			problem = "The saved game has no code for it. Run it again"
+		elseif self.groups:canScript(group) then
+			problem = select(2, self:load(group, kept.name, codes[group], kept.args))
+		end
+		if problem then
+			self.record({ event = "script_ended", group = group, script = kept.name, problem = problem })
+		end
+	end
 end
 
 ---@private

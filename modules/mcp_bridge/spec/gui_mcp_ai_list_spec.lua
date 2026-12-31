@@ -373,6 +373,7 @@ describe("MCP AI List, the lobby add-on", function()
 			local seat = read(1)[1]
 			assert.is_nil(seat.lobby)
 			assert.is_truthy(seat.reason:find("No player or AI in the lobby has the code " .. code, 1, true))
+			assert.is_truthy(seat.reason:find("load a saved game", 1, true))
 			choose("Nobody")
 			assert.are.equal("AI help: nobody", selector.caption)
 		end)

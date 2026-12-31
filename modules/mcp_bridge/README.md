@@ -55,6 +55,8 @@ MCP client  <-- stdio -->  server  ---- TCP, 127.0.0.1 -->  widget (LuaUI)  <-->
 | `missile_flights.lua` | Follows each missile from its launch to where it ends, for the events |
 | `codes.lua` | The codes with which clients join |
 | `instructions.lua` | What each client is for, as the player wrote it |
+| `kept_state.lua` | What a saved game keeps of a client's groups, scripts and settings |
+| `snapshot.lua` | Turns tables into text and back, for that |
 | `areas.lua` | Gathers units and features into areas |
 | `factory_exits.lua` | Finds factories with a unit that does not get out |
 | `updates.lua` | When an update is sent, and the events it carries |
@@ -146,6 +148,9 @@ has no team, and `reason` says why.
 {"type":"seat","reason":"The player has not given you a team yet"}
 {"type":"seat","reason":"The player picked you to play as \"Red(1)\", on Team 2. ...","lobby":{"role":"ai","name":"Red(1)","team":2,"faction":"Random","map":"Supreme Isthmus v2.1","players":[{"name":"Player","team":1,"faction":"Armada","is_ai":false}]}}
 ```
+
+In a match that comes from a saved game, a `seat` with a team has `loaded`: `id`, another each time that a game is loaded,
+and `time`, the game seconds from which it goes on. The server then drops the updates it still holds, and tells the LLM.
 
 `role` is `ai`, or `helper` for the player's own team, and `instructions` is what the player wants the client to do. Before a
 match they are in `lobby`, which comes only then. `team` is the side as the
@@ -411,7 +416,8 @@ Each group in the results has:
 
 `script` is `true` while a script commands the group.
 
-Groups belong to the client's seat. They last until the client leaves the team, and survive a reload of LuaUI.
+Groups belong to the client's seat. They last until the client leaves the team, and survive a reload of LuaUI and a
+[saved game](#saved-games).
 
 ### Scripts
 
@@ -444,6 +450,17 @@ for every change. The player can edit, rename, delete and turn off scripts in th
 A client cannot replace a script of the game or of the player, nor use one that is turned off.
 
 The panel shows the scripts that run for the player's allies, not for enemies, and can stop them.
+
+## Saved games
+
+A client gets its team back in a saved game, because the codes and the options of the AIs are in the save. The engine also
+saves the synced half of LuaRules and all rules params, but nothing of the unsynced half, where groups, standing orders,
+scripts, remembered enemies and the settings of `set_updates` live. So the gadget writes these into private rules params of
+the team, every 10 seconds and after each call that changes them. A saved game is at most that much behind.
+
+After loading, the first client that gets the team gets all that back. Scripts begin again from their start, because a
+running one cannot be saved, unless the player has turned them off since. Whoever changes the tables of groups, standing
+orders or memories has to raise `KEPT_VERSION` in the gadget: what an older version saved is then left out.
 
 ## Text from the game
 
