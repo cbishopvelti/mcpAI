@@ -6,6 +6,8 @@ local AIRCRAFT_CATEGORIES = { "fixedwing", "gunship" }
 
 local GameFacts = {}
 
+GameFacts.UNITS_STEER_THEMSELVES = true -- its "unit AI"
+
 function GameFacts.IsEconomy(unitDef)
 	return GameFacts.IsExtractor(unitDef) or (not unitDef.isFactory and GameFacts.MakesEnergy(unitDef))
 end

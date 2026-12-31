@@ -10,6 +10,9 @@ local AIRCRAFT_CATEGORIES = { "vtol", "notsub", "notship", "nothover", "all", "m
 
 local GameFacts = {}
 
+---Whether units in a fight step back, dodge and pick targets without the bridge.
+GameFacts.UNITS_STEER_THEMSELVES = false
+
 ---@param unitDef UnitDef of a building
 ---@return boolean
 function GameFacts.IsEconomy(unitDef)

@@ -97,7 +97,7 @@ describe("MCP bridge groups", function()
 			UnitDefs = {
 				[BUILDER] = { name = "armck", speed = 30, buildOptions = { MEX, SOLAR, NANO }, canReclaim = true },
 				[FACTORY] = { name = "armlab", isFactory = true, buildOptions = { TANK } },
-				[TANK] = { name = "armstump", speed = 60, maxWeaponRange = 350 },
+				[TANK] = { name = "armstump", speed = 60, maxWeaponRange = 350, metalCost = 200 },
 				[MEX] = { name = "armmex", extractsMetal = 0.001 },
 				[MOHO] = { name = "armmoho", extractsMetal = 0.004 },
 				[SOLAR] = { name = "armsolar", energyMake = 0, energyUpkeep = -20, buildSpeed = 0 },
@@ -840,7 +840,40 @@ describe("MCP bridge groups", function()
 			assert.same({ 2500, 0, 2500 }, tick(8)[1].params)
 		end)
 
-		it("does not go for tanks, for builders far off, or without being told to", function()
+		it("goes after what hits the team from outside the area", function()
+			set({ group = "guard", defend = { x = 1000, z = 1000, radius = 500 } })
+			tick(12)
+			units[11].x, units[11].z, units[12].x, units[12].z = 1000, 1000, 1000, 1000
+			addUnit(51, TANK, 2500, 1000, ENEMY_TEAM)
+			groups:onHit(11, 51)
+			local orders = tick()
+			assert.same({ 11, 12 }, orders[1].unitIDs)
+			assert.equal(FIGHT, orders[1].commandID)
+			assert.same({ 2500, 0, 1000 }, orders[1].params)
+		end)
+
+		it("does not go after turrets, aircraft, what is far off, or a larger army", function()
+			set({ group = "guard", defend = { x = 1000, z = 1000, radius = 500 } })
+			tick(12)
+			units[11].x, units[11].z, units[12].x, units[12].z = 1000, 1000, 1000, 1000
+			addUnit(51, TURRET, 1700, 1000, ENEMY_TEAM)
+			addUnit(52, PLANE, 1700, 1000, ENEMY_TEAM)
+			addUnit(53, TANK, 3100, 1000, ENEMY_TEAM)
+			for enemyID = 51, 53 do
+				groups:onHit(11, enemyID)
+			end
+			assert.same({}, tick())
+			for enemyID = 61, 64 do
+				addUnit(enemyID, TANK, 2300, 1000, ENEMY_TEAM)
+			end
+			groups:onHit(11, 61)
+			assert.same({}, tick())
+			units[63], units[64] = nil, nil
+			groups:onHit(11, 61)
+			assert.equal(1, #tick())
+		end)
+
+		it("does not go to the help of tanks, of builders far off, or without being told to", function()
 			addUnit(41, BUILDER, 3000, 1000)
 			groups:onHit(41)
 			assert.same({}, tick())
