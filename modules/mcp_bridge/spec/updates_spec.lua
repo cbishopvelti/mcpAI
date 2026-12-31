@@ -107,7 +107,7 @@ describe("MCP bridge updates", function()
 		assert.equal(2, #sent)
 		hit(500, 32)
 		assert.equal(2, #sent)
-		hit(5000, 33)
+		hit(1300, 33) -- a raid beside the fight
 		assert.equal(3, #sent)
 		runTo(63, 34)
 		assert.equal(4, #sent)

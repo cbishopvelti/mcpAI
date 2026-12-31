@@ -25,6 +25,7 @@ EventName = Literal[
     "factory_blocked",
     "under_attack",
     "commander_threatened",
+    "fell_back",
     "enemy_spotted",
     "enemy_destroyed",
     "resource_low",
@@ -278,7 +279,9 @@ class GiveOrders(ActingParams):
     the first being 1. `places` has the `[x, z]` of buildings that went elsewhere than you asked, by the same position.
 
     Fields that each command needs:
-    - move, fight, patrol: `x`, `z`. `fight` moves and attacks what it meets on the way.
+    - move, fight, patrol: `x`, `z`. `fight` moves and attacks what it meets on the way. In a `fight` the game steers your units:
+      they keep their distance from enemies of shorter range, shoot at the same target, and pull back when badly hurt.
+      So use it for battles. `move` and `attack` do none of that.
     - attack, dgun: `target_id`, or `x`, `z`
     - guard, load, capture: `target_id`. Construction turrets need no guard: they help build and repair what is in reach.
     - repair: `target_id`, or `x`, `z`, `radius`
@@ -374,7 +377,7 @@ class AttackWhenGathered(Params):
 
 
 class Defend(Params):
-    """The members wait at `x`, `z`, and fight enemies that come within `radius` of it."""
+    """The members wait at `x`, `z`, and fight enemies that come within `radius` of it, or that shell you from somewhat further out."""
 
     x: X
     z: Z
@@ -582,7 +585,7 @@ class SetUpdates(Params):
         list[EventName] | None,
         Field(
             description="Events that send an update at once; the others wait for the next one. Replaces the list, "
-            "which starts as game_start, game_over, under_attack, commander_threatened, unit_idle, army_idle, unit_destroyed, factory_blocked, "
+            "which starts as game_start, game_over, under_attack, commander_threatened, fell_back, unit_idle, army_idle, unit_destroyed, factory_blocked, "
             "standing_order_ended, group_empty, and the script, missile and nuke events"
         ),
     ] = None
@@ -622,6 +625,8 @@ class WaitForUpdate(Params):
     `distance`, or that it is losing health below half. Move it to your defences at once, or bring help.
     unit_idle and army_idle name units that have carried out all their orders. Until yours come, builders help others and
     armed units answer attacks near them.
+    fell_back means that `count` units at `x`, `z` were losing to an `enemy` that shoots further and keeps away. They
+    have gone to `to_x`, `to_z`. Answer with something faster or of longer range, or stay by your turrets.
     An under_attack or unit_destroyed event names the `attackers` that you can identify. A factory_blocked event means
     that `blocked_by`, a new unit, cannot leave the factory: move it, or reclaim the building in its way.
     missile_ready, missile_launched and missile_result are about your own nukes and other missiles. A result is `landed`,

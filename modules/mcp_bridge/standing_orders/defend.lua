@@ -9,12 +9,16 @@ local UNKNOWN_UNIT = "unknown"
 local CALL_RADIUS = 800 -- elmos
 local CALL_FRAMES = 60 * GAME_SPEED -- since the last hit
 local ARRIVED_RADIUS = 400 -- elmos
+local SHELLING_RADIUS = 1500 -- elmos beyond the area
+local MAX_ODDS = 1.5 -- metal of those who shell to that of the group
+local UNKNOWN_METAL = 100 -- of a dot on radar
 
----@class McpCallForHelp a builder under attack
+---@class McpCallForHelp a builder under attack, or an enemy that shells the team from afar
 ---@field name string
 ---@field x number
 ---@field z number
 ---@field frame integer
+---@field isShelling boolean?
 
 local Defend = {} ---@type McpStandingOrder
 
@@ -45,18 +49,52 @@ local function findIntruder(teamID, x, z, radius)
 	return (Troops.GetNearest(Troops.GetEnemies(teamID, x, z, radius), x, z))
 end
 
----How far the group is from a builder that calls for help, or nil when it does not come.
+---@param unitIDs UnitID[]
+---@return number metal
+local function getMetal(unitIDs)
+	local metal = 0
+	for _, unitID in ipairs(unitIDs) do
+		local unitDefID = Spring.GetUnitDefID(unitID)
+		local unitDef = unitDefID and UnitDefs[unitDefID]
+		if not unitDef then
+			metal = metal + UNKNOWN_METAL
+		elseif (unitDef.maxWeaponRange or 0) > 0 then
+			metal = metal + (unitDef.metalCost or 0)
+		end
+	end
+	return metal
+end
+
+---@param troops McpTroops
+---@param order table
+---@param defenders McpGroupMember[]
+---@param call McpCallForHelp
+---@return boolean
+local function isWithinReach(troops, order, defenders, call)
+	local reach = order.helpRadius
+	if call.isShelling then
+		reach = math.max(reach or 0, order.radius + SHELLING_RADIUS)
+	end
+	if not reach or math.distance2dSquared(call.x, call.z, order.x, order.z) > reach * reach then
+		return false
+	elseif not call.isShelling then
+		return true
+	end
+	local own = {}
+	for i, member in ipairs(defenders) do
+		own[i] = member.unitID
+	end
+	return getMetal(Troops.GetEnemies(troops.teamID, call.x, call.z, CALL_RADIUS)) <= MAX_ODDS * getMetal(own)
+end
+
+---How far the group is from who calls for help, or nil when it does not come.
 ---@param troops McpTroops
 ---@param order table
 ---@param call McpCallForHelp
 ---@return number? distance
 function Defend.GetDistanceTo(troops, order, call)
 	local defenders = Troops.GetReady(troops)
-	if
-		not order.helpRadius
-		or not defenders[1]
-		or math.distance2dSquared(call.x, call.z, order.x, order.z) > order.helpRadius * order.helpRadius
-	then
+	if not defenders[1] or not isWithinReach(troops, order, defenders, call) then
 		return nil
 	end
 	local current = order.call

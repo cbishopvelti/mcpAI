@@ -153,10 +153,13 @@ in place of the single `unit_id` and `name`, and `under_attack` has `hits` in pl
 
 `attackers` lists the enemies that did it, as far as the team can tell. `unknown_attacker` says that there were others.
 
-By default these send an update at once: `game_start`, `game_over`, `under_attack`, `commander_threatened`, `unit_idle`, `army_idle`, `unit_destroyed`,
+By default these send an update at once: `game_start`, `game_over`, `under_attack`, `commander_threatened`, `fell_back`, `unit_idle`, `army_idle`, `unit_destroyed`,
 `factory_blocked`, `standing_order_ended`, `group_empty`, and all about scripts, missiles and nukes. Unarmed buildings have to
 be hit three times. The others wait for the next update. Two updates are at least 20 seconds apart, except for the start of the
-match, a new fight, a threatened commander, a new factory with nothing to make, and news of nukes. The hits that follow in the same fight wait for the 20 seconds.
+match, a new fight, a threatened commander, a new factory with nothing to make, and news of nukes. The hits that follow in the same fight, within 700 elmos, wait for the 20 seconds.
+
+The AI does not have to ask to hear of attacks: the result of any other tool ends with `attacks`, the `under_attack`,
+`commander_threatened` and `unit_destroyed` events that it has not read yet.
 
 When a fight decides much, the AI can steer it closely: with `micro_seconds` in [`set_updates`](#set_updates), updates come 1 second after an
 event and every 5 seconds without one, until that time is over. This costs more tokens, so it is meant for the moments that matter.

@@ -34,6 +34,7 @@ describe("MCP Bridge gadget", function()
 	local rulesParams ---@type table<string, string?> of all teams, as a saved game keeps them
 	local receive ---@type function
 	local threats ---@type table<integer, table[]> by team, what its commander watch finds next
+	local steered ---@type table<integer, integer> turns by team, and the units that were hit
 	local employed ---@type integer[] teams whose turrets were told to look for work
 	local madeRoom ---@type integer[]
 	local isArmyNews ---@type boolean?
@@ -43,7 +44,7 @@ describe("MCP Bridge gadget", function()
 	local function start(isSynced)
 		gadget, callins, syncActions, stockpileTargets, toUnsynced = {}, {}, {}, {}, {}
 		library, records, runningShown, stops = {}, {}, {}, {}
-		threats, employed, madeRoom, hits = {}, {}, {}, {}
+		threats, employed, madeRoom, hits, steered = {}, {}, {}, {}, {}
 		env = SpecEnv.new({
 			gadget = gadget,
 			gadgetHandler = {
@@ -210,6 +211,22 @@ describe("MCP Bridge gadget", function()
 								local found = threats[teamID] or {}
 								threats[teamID] = nil
 								return found
+							end,
+						}
+					end,
+				},
+				["modules/mcp_bridge/combat_micro.lua"] = {
+					new = function(teamID)
+						return {
+							steer = function()
+								assert.equal(teamID, readAs)
+								steered[teamID] = (steered[teamID] or 0) + 1
+							end,
+							onDamaged = function(_, unitID)
+								steered[#steered + 1] = unitID
+							end,
+							isAway = function()
+								return false
 							end,
 						}
 					end,
@@ -567,6 +584,16 @@ describe("MCP Bridge gadget", function()
 			gadget:Update()
 			gadget:GameFrame(30)
 			assert.same({ RED, RED }, employed)
+		end)
+
+		it("steers the fights of AIs, and not those of the player", function()
+			start(false)
+			seats = { { seatID = 1, teamID = RED, clientID = 51 }, { seatID = 2, teamID = HUMAN_TEAM, clientID = 52 } }
+			gadget:Update()
+			gadget:GameFrame(31)
+			gadget:GameFrame(32)
+			assert.equal(2, steered[RED])
+			assert.is_nil(steered[HUMAN_TEAM])
 		end)
 
 		it("tells each team only its own events, and those of enemies that it sees", function()

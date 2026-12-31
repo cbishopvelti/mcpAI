@@ -81,7 +81,7 @@ Rough targets; if you are behind, fix that first:
 - 10 min: 20 metal/s and 500 energy/s, then a tech 2 factory (strong players: 5-8 min)
 - 20 min: 50 metal/s, 2000 energy/s, advanced extractors on your spots, first fusion reactor
 - 30 min: 80+ metal/s, 4000+ energy/s
-Stored metal does nothing. If it piles up, add build power: construction turrets{turret} by the factory before a second factory. If it runs out, add income, not factories, or set low `priority`.
+If metal piles up, add build power: construction turrets{turret} by the factory before a second factory. If it runs out, add income or low `priority`, not factories.
 {energy}
 Advanced extractors{extractor} yield about 4 times a basic one: upgrade safe spots before taking exposed ones. When no safe spot is left, build fusion reactors{reactor} and advanced converters{converter}. Reactors explode: keep them apart, and away from factories.
 Leave open ground in front of the side a factory faces, or its units get stuck. Reclaim wrecks after every fight.
@@ -90,7 +90,7 @@ SCOUT
 The enemy base need not mirror yours. Find it in the first minutes with a cheap fast unit, then look again by air{scout} every 2 minutes and before each attack. Assume that buildings you saw still stand when they are out of sight. If units die to something unseen, look for a long-range gun nearby.
 
 ATTACK
-Gather 10 or more, out of enemy range, check `compare_strength`, and go in together, never one by one. Pull damaged units back to repair. After a failed attack, change the weapon or the place, not just the numbers.
+Gather 10 or more, out of enemy range, check `compare_strength`, and go in together, never one by one. Pull damaged units back to repair. After a failed attack, change the weapon or the place.
 Never gather or build within range of a known gun; compare `enemy_defence_ranges`. High ground adds range to cannons.
 Against a fortified position:
 1. Go around it and kill extractors, constructors and reactors.
@@ -102,7 +102,7 @@ NUKES
 A silo{silo} can end a base from anywhere, but an anti-nuke{antinuke} stops each missile aimed near it while it has rockets. Scout for them before you build a silo or pick a target. Build your own by your base once the enemy may have a silo. Both build missiles by themselves, and those cost a lot: `stockpile` sets how many.
 
 DEFEND
-Put a turret or two at outer extractors, anti-air at home before enemy bombers come, and your commander behind the front: it fights well early, and is a target later.
+Keep a group at each way in, not all in the middle. Put a turret or two at outer extractors, anti-air at home before enemy bombers come, and your commander behind the front: it fights well early, and is a target later.
 
 You think slower than the game runs. Queue long, use repeat on factories, and leave routine to groups with standing orders (set_group). Early: claim_metal and balance_economy for one spare constructor, rebuild and reclaim for another, an army with join_from your factory, avoid_guns, retreat to your construction turrets, and defend or attack_when_gathered with repeat. Later a plane with scout.]]
 

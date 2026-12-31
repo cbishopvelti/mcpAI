@@ -138,6 +138,7 @@ if gadgetHandler:IsSyncedCode() then
 	return
 end
 
+local CombatMicro = require("modules/mcp_bridge/combat_micro")
 local CommanderWatch = require("modules/mcp_bridge/commander_watch")
 local Demand = require("modules/mcp_bridge/demand")
 local EnemyGroups = require("modules/mcp_bridge/enemy_groups")
@@ -208,6 +209,7 @@ local EVENT_CALLINS = {
 ---@field commanderWatch McpCommanderWatch
 ---@field turretOrders table<UnitID, integer> frame at which each construction turret was last told to look for work
 ---@field idleUnits McpIdleUnits
+---@field combatMicro McpCombatMicro
 ---@field groups McpGroups
 ---@field scripts McpScripts
 ---@field awaitsStart boolean
@@ -322,8 +324,11 @@ local function newView(seat)
 		FirstProduction.Import(teamID, kept and kept.productions)
 	end
 	local scripts = earlier.scripts or Scripts.new(teamID, groups, library)
+	local combatMicro = CombatMicro.new(teamID, record)
 	groups:connect({
-		isIdle = isIdle,
+		isIdle = function(unitID)
+			return isIdle(unitID) and not combatMicro:isAway(unitID)
+		end,
 		record = record,
 		onReturned = function(group, unitIDs)
 			scripts:onReturned(group, unitIDs)
@@ -376,6 +381,7 @@ local function newView(seat)
 		commanderWatch = CommanderWatch.new(teamID),
 		turretOrders = {},
 		idleUnits = IdleUnits.new(teamID),
+		combatMicro = combatMicro,
 		groups = groups,
 		scripts = scripts,
 		awaitsStart = frame <= 0,
@@ -667,17 +673,32 @@ local function recordThreats(view, frame)
 	end
 end
 
+---Whether the units are the player's to command, so that they do nothing by themselves.
+---@param view McpTeamView
+---@return boolean
+local function isPlayersOwn(view)
+	local _, _, isSpectator, playerTeamID = Spring.GetPlayerInfo(Spring.GetLocalPlayerID(), false)
+	return not isSpectator and playerTeamID == view.seat.teamID
+end
+
+---@param view McpTeamView
+---@param frame integer
+local function steerFights(view, frame)
+	view.combatMicro:steer(function(unitID)
+		return view.groups:isScripted(unitID)
+	end, frame)
+end
+
 ---@param view McpTeamView
 ---@param frame integer
 local function employIdle(view, frame)
-	local _, _, isSpectator, playerTeamID = Spring.GetPlayerInfo(Spring.GetLocalPlayerID(), false)
-	-- The player's units are the player's to command. The game's own widget looks after their turrets.
-	if not isSpectator and playerTeamID == view.seat.teamID then
+	-- the game's own widget looks after the player's turrets
+	if isPlayersOwn(view) then
 		return
 	end
 	Turrets.Employ(view.seat.teamID, view.turretOrders, frame)
 	local function isStandingBy(unitID)
-		return view.groups:isStandingBy(unitID)
+		return view.groups:isStandingBy(unitID) or view.combatMicro:isAway(unitID)
 	end
 	view.idleUnits:employBuilders(isStandingBy, frame)
 	view.idleUnits:employArmed(isStandingBy, frame, function(unitID)
@@ -929,6 +950,9 @@ function gadget:GameFrame(frame)
 			try(view, runPlan, view, frame)
 		end
 		try(view, view.scripts.tick, view.scripts, frame, SCRIPT_MILLISECONDS / count)
+		if not GameFacts.UNITS_STEER_THEMSELVES and not isPlayersOwn(view) then
+			try(view, steerFights, view, frame)
+		end
 	end
 	if frame % GAME_SPEED == 0 then
 		for _, flight in ipairs(flights:takeEnded(frame)) do
@@ -1052,12 +1076,19 @@ function gadget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, _, attack
 	end
 end
 
-function gadget:UnitDamaged(unitID, _, unitTeam, _, _, _, _, attackerID, _, attackerTeam)
+function gadget:UnitDamaged(unitID, unitDefID, unitTeam, damage, isParalyzer, _, _, attackerID, _, attackerTeam)
+	if not isParalyzer and attackerTeam and attackerTeam ~= unitTeam then
+		for _, teamID in ipairs({ unitTeam, attackerTeam }) do
+			if views[teamID] then
+				views[teamID].combatMicro:onDamaged(unitID, unitDefID, damage, attackerID)
+			end
+		end
+	end
 	if views[unitTeam] then
 		recordHitAs(views[unitTeam], "under_attack", unitID, attackerID, attackerTeam)
 		if attackerTeam and isEnemy(views[unitTeam], attackerTeam) then
 			local view = views[unitTeam]
-			view.groups:onHit(unitID)
+			CallAsTeam(view.access, view.groups.onHit, view.groups, unitID, attackerID)
 			CallAsTeam(view.access, view.idleUnits.onHit, view.idleUnits, unitID, attackerID, (Spring.GetGameFrame()))
 		end
 	end
