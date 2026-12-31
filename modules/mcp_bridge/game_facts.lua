@@ -137,6 +137,17 @@ function GameFacts.HasLava()
 	return BAR.Lava.isLavaMap
 end
 
+---Picks who did it from what a gadget's UnitDamaged gets after the weapon, which each game has in an order of its own.
+---@param _projectileID ProjectileID?
+---@param attackerID UnitID?
+---@param _attackerDefID UnitDefID?
+---@param attackerTeam TeamID?
+---@return UnitID? attackerID
+---@return TeamID? attackerTeam
+function GameFacts.ReadAttacker(_projectileID, attackerID, _attackerDefID, attackerTeam)
+	return attackerID, attackerTeam
+end
+
 ---@param weaponDef WeaponDef of an anti-nuke
 ---@return number range
 function GameFacts.GetCover(weaponDef)

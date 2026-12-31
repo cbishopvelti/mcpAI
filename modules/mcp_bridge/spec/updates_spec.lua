@@ -210,6 +210,20 @@ describe("MCP bridge updates", function()
 		assert.is_nil(loss.unknown_attacker)
 	end)
 
+	it("keeps the longest range for each direction that unknown attackers hit from", function()
+		for i, attacker in ipairs({
+			{ direction = "N", min_range = 300 },
+			{ direction = "NE", min_range = 600 },
+			{},
+			{ direction = "N", min_range = 450 },
+			{ direction = "N", min_range = 400 },
+		}) do
+			updates:record({ event = "under_attack", name = "armpw", x = 10, z = 10, attacker = attacker }, i)
+		end
+		updates:send("event", 5)
+		assert.same({ N = 450, NE = 600 }, sent[1].events[1].unknown_attacker)
+	end)
+
 	it("wakes for hits on a minor building only when they go on, or hit something else too", function()
 		local function hit(isMinor)
 			updates:record({ event = "under_attack", name = "armsolar", x = 10, z = 10 }, 1, isMinor)

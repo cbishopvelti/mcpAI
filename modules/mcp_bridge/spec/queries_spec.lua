@@ -4,7 +4,7 @@ local SpecEnv = require("spec/support/spec_env")
 local MY_TEAM, ALLY_TEAM, ENEMY_TEAM, GAIA_TEAM = 0, 1, 2, 3
 local MAX_UNITS = 32000
 
-local COMMANDER, LAB, SOLAR, TANK, LLT, EXTRACTOR, WIND, SHIELD, NANO, MOHO = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+local COMMANDER, LAB, SOLAR, TANK, LLT, EXTRACTOR, WIND, SHIELD, NANO, MOHO, GEO = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11
 
 local function makeUnitDef(id, name, fields)
 	local unitDef = {
@@ -112,6 +112,7 @@ describe("MCP queries", function()
 			makeUnitDef(SHIELD, "armgate", { weapons = { { weaponDef = 1, onlyTargets = {} } } }),
 			makeUnitDef(NANO, "armnanotc", { buildSpeed = 200, canAssist = true }),
 			makeUnitDef(MOHO, "armmoho", { extractsMetal = 0.004, customParams = { techlevel = "2" } }),
+			makeUnitDef(GEO, "armgeo", { customParams = { geothermal = 1 } }),
 		}
 		local unitDefNames = {}
 		for _, unitDef in ipairs(unitDefs) do
@@ -445,6 +446,13 @@ describe("MCP queries", function()
 			)
 			assert.is_true(map.water)
 			assert.is_nil(map.metal_map)
+		end)
+
+		it("counts a spot as the enemy's while the team remembers an extractor there", function()
+			addUnit(2, EXTRACTOR, ENEMY_TEAM, { x = 508, z = 100 })
+			SpecEnv.include(env, "modules/mcp_bridge/enemy_memory.lua").See(MY_TEAM, 2)
+			units[2].hidden = true
+			assert.are.same({ { 500, 100 } }, queries.get_map(MY_TEAM, {}).metal_spots.enemy)
 		end)
 
 		it("leaves out the start position until there is one", function()
@@ -810,6 +818,29 @@ describe("MCP queries", function()
 			local position = queries.find_build_position(MY_TEAM, { name = "armmex", x = 160, z = 160 })
 
 			assert.are.same({ x = 160, z = 160, facing = 0 }, position)
+		end)
+
+		it("says why there is no place", function()
+			local function why(name, x, radius)
+				local _, err = queries.find_build_position(MY_TEAM, { name = name, x = x, z = 100, radius = radius })
+				return err
+			end
+			assert.matches("there is no metal spot that near; the nearest is at 500, 100", why("armmex", 900, 50))
+			assert.matches("no geothermal", why("armgeo", 900, 50))
+
+			addUnit(1, COMMANDER, MY_TEAM, { x = 900, queue = { { id = -EXTRACTOR, params = { 100, 0, 100, 0 } } } })
+			addUnit(2, EXTRACTOR, ENEMY_TEAM, { x = 508, z = 100 })
+			assert.matches("metal spot 100, 100: armcom 1 has it queued", why("armmex", 100, 450))
+			assert.matches("; metal spot 500, 100: an enemy's armmex 2 stands there", why("armmex", 100, 450))
+
+			units[1].queue = { { id = -SOLAR, params = { 100, 0, 100, 0 } } }
+			assert.matches("queued, such as the armsolar of armcom 1", why("armsolar", 100, 16))
+			isBlocked = function()
+				return true
+			end
+			assert.matches("too steep, or units", why("armsolar", 900, 0))
+			env.UnitDefs[SOLAR].minWaterDepth = 10
+			assert.matches("needs deeper water", why("armsolar", 900, 0))
 		end)
 
 		it("refuses mobile units", function()

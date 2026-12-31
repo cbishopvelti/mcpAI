@@ -205,10 +205,14 @@ end
 
 ---Adds who did it to an event, which may stand for several hits.
 ---@param event table
----@param attacker table empty for one that the team does not know
+---@param attacker table without a `unit_id` for one that the team does not know
 local function addAttacker(event, attacker)
 	if not attacker.unit_id then
-		event.unknown_attacker = true
+		local unknown = type(event.unknown_attacker) == "table" and event.unknown_attacker or {}
+		if attacker.direction then
+			unknown[attacker.direction] = math.max(unknown[attacker.direction] or 0, attacker.min_range)
+		end
+		event.unknown_attacker = next(unknown) and unknown or true
 		return
 	end
 	event.attackers = event.attackers or {}

@@ -43,6 +43,11 @@ describe("the bridge in Zero-K", function()
 		assert.are.equal(table.concat, env.table.concat)
 	end)
 
+	it("finds the attacker where Zero-K's gadget handler puts it", function()
+		local gameFacts = SpecEnv.include(SpecEnv.new({}), FOLDER .. "game_facts.lua")
+		assert.are.same({ 5082, 1 }, { gameFacts.ReadAttacker(5082, 577, 1, 99) })
+	end)
+
 	it("does not load twice in Beyond All Reason, which finds the files by itself", function()
 		local bar = SpecEnv.new({})
 		bar.VFS.FileExists = function(path)
