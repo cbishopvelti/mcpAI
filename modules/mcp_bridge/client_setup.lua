@@ -13,10 +13,11 @@ ClientSetup.ARCHIVE = "MCP AI for Beyond All Reason" -- the name in modinfo.lua
 
 ---@param code string
 ---@param role McpRole
+---@param game string
 ---@return string message for the player to send in a chat
-function ClientSetup.GetMessage(code, role)
+function ClientSetup.GetMessage(code, role, game)
 	local task = role == "helper" and "to help me" or "and play as an AI"
-	return ("Join my Beyond All Reason game with the code %s %s."):format(code, task)
+	return ("Join my %s game with the code %s %s."):format(game, code, task)
 end
 
 ---@param port integer

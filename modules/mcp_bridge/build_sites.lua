@@ -1,7 +1,17 @@
 -- Where builders have buildings queued. Queueing a building that overlaps one already in the same queue
 -- makes the engine cancel the queued one, so the LLM must not be led into it.
 
-local getFootprintSize = BAR.Utilities.GetFootprintSize
+---@param unitDef UnitDef
+---@param facing integer 1 and 3 turn the building sideways
+---@return number width in elmos, along x
+---@return number depth in elmos, along z
+local function getFootprintSize(unitDef, facing)
+	local width, depth = unitDef.xsize * Game.squareSize, unitDef.zsize * Game.squareSize
+	if facing % 2 == 1 then
+		return depth, width
+	end
+	return width, depth
+end
 
 local CONFIRM_SECONDS = 3 -- an order takes a moment to travel to the simulation and show up in the queue
 

@@ -22,8 +22,13 @@ describe("the settings for MCP clients", function()
 
 	it("come with the message that gives a chat its code", function()
 		local ClientSetup = SpecEnv.include(SpecEnv.new({}), "modules/mcp_bridge/client_setup.lua")
-		assert.is_truthy(ClientSetup.GetMessage("4827", "helper"):find("with the code 4827 to help me", 1, true))
-		assert.is_truthy(ClientSetup.GetMessage("4827", "ai"):find("with the code 4827 and play as an AI", 1, true))
+		assert.is_truthy(
+			ClientSetup.GetMessage("4827", "helper", "Zero-K")
+				:find("my Zero-K game with the code 4827 to help me", 1, true)
+		)
+		assert.is_truthy(
+			ClientSetup.GetMessage("4827", "ai", "Zero-K"):find("with the code 4827 and play as an AI", 1, true)
+		)
 	end)
 
 	it("name the port only if it is not the usual one", function()

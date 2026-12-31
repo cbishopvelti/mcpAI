@@ -22,6 +22,7 @@ describe("MCP AI List, the lobby add-on", function()
 	local function newLobby()
 		local statuses = { Chris = { allyNumber = 0, side = 0 } }
 		local self = { name = "singleplayer", battleAis = {}, modoptions = {}, statuses = statuses }
+		function self:RemoveListener() end
 		function self:AddListener(event, func)
 			lobbyListeners[event] = func
 		end
@@ -212,6 +213,7 @@ describe("MCP AI List, the lobby add-on", function()
 				},
 			},
 			Spring = {
+				Utilities = { CopyTable = table.shallowCopy },
 				GetConfigString = function(name, default)
 					return settings[name] or default
 				end,
@@ -614,6 +616,23 @@ describe("MCP AI List, the lobby add-on", function()
 		assert.are.equal("[GAME]\n{\nmutator0=MCP AI for Beyond All Reason;\n\tGameType = BAR;\n}", script)
 		assert.are.equal("scenario", gameType)
 		assert.are.equal("[GAME]{SaveFile=a.ssf;}", (lobby:StartGameFromString("[GAME]{SaveFile=a.ssf;}")))
+	end)
+
+	it("works with the lobby of Zero-K, which opens the window by another call and leaves options out", function()
+		widget:Shutdown()
+		local AiListWindow = getmetatable(window).__index
+		AiListWindow.SetLobbyAndAllyTeam, AiListWindow.SetAllyTeam = AiListWindow.SetAllyTeam, nil
+		widget:Initialize()
+		window:SetLobbyAndAllyTeam(1)
+		assert.is_truthy(next(rows))
+		lobby:AddAi("AI over MCP (1)", "NullAI", 1, nil, { mcp_client = "1234" })
+		local modOptions = { shuffle = "off" }
+		local script =
+			lobby:MakeScriptTXT({ gametype = "ZK", ai0 = { Name = "AI over MCP (1)" }, modoptions = modOptions })
+		assert.are.equal("MCP AI for Beyond All Reason", script.mutator0)
+		assert.are.same({ mcp_client = "1234" }, script.ai0.Options)
+		assert.are.same({ shuffle = "off", luapathrequest = 1 }, script.modoptions)
+		assert.are.same({ shuffle = "off" }, modOptions)
 	end)
 
 	it("offers nothing without the bridge, and leaves matches as they are", function()

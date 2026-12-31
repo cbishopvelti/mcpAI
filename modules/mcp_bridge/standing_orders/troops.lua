@@ -1,5 +1,7 @@
 -- What the standing orders share.
 
+local GameFacts = require("modules/mcp_bridge/game_facts")
+
 local GAME_SPEED = Game.gameSpeed
 local RESEND_FRAMES = 10 * GAME_SPEED
 -- Units take room, so a larger crowd counts as arrived further out.
@@ -65,7 +67,7 @@ function Troops.GetDefType(unitDefID)
 			canReclaim = unitDef.canReclaim or false,
 			range = unitDef.maxWeaponRange or 0,
 			isFactory = unitDef.isFactory or false,
-			extractsMetal = (unitDef.extractsMetal or 0) > 0,
+			extractsMetal = GameFacts.IsExtractor(unitDef),
 			buildable = table.toSet(unitDef.buildOptions or {}),
 		}
 		unitTypes[unitDefID] = unitType

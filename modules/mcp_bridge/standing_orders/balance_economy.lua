@@ -1,4 +1,5 @@
 local Construction = require("modules/mcp_bridge/standing_orders/construction")
+local GameFacts = require("modules/mcp_bridge/game_facts")
 local Queries = require("modules/mcp_bridge/queries")
 local Troops = require("modules/mcp_bridge/standing_orders/troops")
 
@@ -22,13 +23,6 @@ end
 
 ---@param unitDef UnitDef
 ---@return boolean
-local function makesEnergy(unitDef)
-	-- solar collectors have a negative upkeep instead of an output
-	return unitDef.energyMake > 0 or unitDef.energyUpkeep < 0 or unitDef.windGenerator > 0 or unitDef.tidalGenerator > 0
-end
-
----@param unitDef UnitDef
----@return boolean
 local function builds(unitDef)
 	return unitDef.buildSpeed > 0
 end
@@ -44,12 +38,12 @@ function BalanceEconomy.read(params)
 	elseif type(limit) ~= "number" or limit % 1 ~= 0 or limit < 1 or limit > MAX_LIMIT then
 		return nil, "limit must be a whole number from 1 to " .. MAX_LIMIT
 	end
-	local power = readBuilding(params.power, makesEnergy)
+	local power = readBuilding(params.power, GameFacts.MakesEnergy)
 	local buildPower = readBuilding(params.build_power, builds)
 	if params.power and not power then
-		return nil, "power must be a building that makes energy, such as armsolar"
+		return nil, "power must be a building that makes energy"
 	elseif params.build_power and not buildPower then
-		return nil, "build_power must be a construction turret or a factory, such as armnanotc"
+		return nil, "build_power must be a construction turret or a factory"
 	elseif not power and not buildPower then
 		return nil, "Give power, build_power or both"
 	end
@@ -71,11 +65,11 @@ function BalanceEconomy.start() end
 ---@param order table
 ---@return UnitDefID? unitDefID what the economy lacks
 local function getNeed(teamID, order)
-	local energy, _, energyPull, energyIncome = Spring.GetTeamResources(teamID, "energy")
+	local energy, _, energyPull, energyIncome = GameFacts.GetResource(teamID, "energy")
 	if energy + (energyIncome - energyPull) * ENERGY_AHEAD < 0 then
 		return order.power
 	end
-	local metal, metalStorage, metalPull, metalIncome = Spring.GetTeamResources(teamID, "metal")
+	local metal, metalStorage, metalPull, metalIncome = GameFacts.GetResource(teamID, "metal")
 	if metal > metalStorage * METAL_PILE and metalIncome > metalPull then
 		return order.buildPower
 	end

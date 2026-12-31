@@ -16,6 +16,7 @@ for path in "$game"/modules/*; do
 	[ "$(basename "$path")" = mcp_bridge ] || ln -s "$path" "$overlay/modules/"
 done
 ln -s "$here/modules/mcp_bridge" "$overlay/modules/"
+ln -s "$here" "$overlay/mcp_ai"
 cd "$overlay"
 if [ "$SPEC_ORDER" = reverse ]; then
 	set -- "$@" $(find -L modules/mcp_bridge/spec -name '*_spec.lua' | sort -r)
