@@ -113,6 +113,23 @@ The characters:
     }
     ```
 
+## `compare_strength`
+
+{{ tool compare_strength }}
+
+??? example "Result"
+
+    ```json
+    {
+      "yours": { "units": { "armham": 12 }, "metal": 1560, "range": 380 },
+      "enemy": { "units": { "corak": 20 }, "metal": 860, "range": 215 },
+      "advantage": 5.76,
+      "in_sight": true
+    }
+    ```
+
+{{ section modules/mcp_bridge/README.md # Comparing strength }}
+
 ## `list_teams`
 
 {{ tool list_teams }}

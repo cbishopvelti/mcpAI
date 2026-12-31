@@ -120,6 +120,22 @@ class GetPath(Params):
     z: Z
 
 
+class CompareStrength(Params):
+    """Whether units of yours would win against the known enemies at a place. Call it before you commit to an attack.
+
+    `advantage` compares health, firepower and range: above 1.5 you should win, the higher the fewer you lose; from 0.7 to
+    1.5 it can go either way; below, stay away or bring more. It is left out when nothing there can hurt you. The enemy
+    side has the buildings you remember, and all whose guns reach the place. When `in_sight` is false, there may be troops
+    that you do not see, so scout first. `range` is the longest on each side.
+    """
+
+    x: X
+    z: Z
+    radius: Annotated[float | None, Field(gt=0, le=5000, description="Of the enemies. Default 1000")] = None
+    group: Annotated[str | None, Field(description="Without group and unit_ids: all your armed mobile units")] = None
+    unit_ids: list[int] | None = None
+
+
 class ListTeams(Params):
     """The teams in the game, and which are allies and enemies."""
 
@@ -288,9 +304,39 @@ class GiveOrders(ActingParams):
     To chain orders for a unit, such as several buildings, set `queue: true` on all but the first. Queueing an order the
     unit already has cancels it. Units that have died are left out, and the result lists them in `skipped`; the others
     carry out the order. `retreating` counts the units of a `group` that are left out because they retreat.
+
+    `returns_to` names the groups whose script or standing order takes the units back once they have been idle for 5
+    seconds. To keep them where you sent them, `remove` them from the group. `taken_from` names those that lose the units,
+    since patrol and guard never end: `add` them to give them back.
     """
 
     orders: Annotated[list[Order], Field(min_length=1, max_length=100)]
+
+
+class PlannedStep(Params):
+    name: UnitName
+    count: Annotated[int | None, Field(ge=1, le=20, description="Default 1")] = None
+    dx: Annotated[float | None, Field(description="Elmos east of your start. Default 0. Extractors need none")] = None
+    dz: Annotated[float | None, Field(description="Elmos south of your start. Default 0")] = None
+    then_produce: Annotated[
+        list[Production] | None,
+        Field(min_length=1, max_length=20, description="For a factory: what it makes as soon as it is finished"),
+    ] = None
+
+
+class PlanOpening(ActingParams):
+    """Plan what your commander builds first. The game gives the orders in the first moment of the match, before you hear of it.
+
+    Call this in the lobby, or whenever the match has not started. The plan stays for your later matches too, until you
+    give another. The steps are built in order, near where you start, each on the nearest free place; extractors on the nearest metal
+    spots. In Beyond All Reason, you need not know your faction: names of any one work, and the game takes what yours has in their place.
+    A sound opening is 2 or 3 extractors, 2 to 4 energy buildings (solar when you do not know the wind), a factory that makes 1 or 2
+    constructors first, and then more energy: `[{"name": "armmex", "count": 3}, {"name": "armsolar", "count": 2},
+    {"name": "armlab", "dz": 200, "then_produce": [{"name": "armck", "count": 2}, {"name": "armpw", "count": 3}]},
+    {"name": "armsolar", "count": 3}]`.
+    """
+
+    steps: Annotated[list[PlannedStep], Field(min_length=1, max_length=20)]
 
 
 class Retreat(Params):
@@ -405,8 +451,8 @@ class SetGroup(ActingParams):
     - balance_economy: choose open ground, away from where factories let units out.
 
     Direct orders, yours or the player's, go before standing orders. An order to a `group` leaves out the members that are
-    retreating; naming one in `unit_ids` ends its retreat. A unit ordered elsewhere no longer gathers, defends or scouts:
-    `add` it again to have it do so.
+    retreating. A unit that was ordered elsewhere goes back to its standing order 5 seconds after it is done, or 30 after
+    an order from the player. `add` it for that to happen at once, or `remove` it to have it stay.
     """
 
     group: Annotated[str, Field(min_length=1, max_length=40, description="A name you choose, such as army")]
@@ -468,8 +514,9 @@ class RunScript(ActingParams):
     Example: `while #my_units() > 0 do for _, e in ipairs(enemies_near(args.x, args.z, 900)) do if e.range == 0 then
     give_orders({command = "attack", target_id = e.unit_id}) break end end wait(2) end`
 
-    It sees what you see and commands only its group. Direct orders, yours or the player's, go first: they take a unit
-    from the script until you `add` it to the group again. The group keeps retreat and avoid_guns, and no other standing
+    It sees what you see and commands only its group. Direct orders, yours or the player's, go first: they borrow a
+    unit, which goes back to the script's last order when it is done. While all units are away, the script pauses. The
+    group keeps retreat and avoid_guns, and no other standing
     orders.
     """
 
@@ -576,12 +623,14 @@ class WaitForUpdate(Params):
     ] = None
 
 
+PLAN_OPENING = "plan_opening"
 QUERIES: dict[str, type[Params]] = {
     "get_summary": GetSummary,
     "get_guide": GetGuide,
     "get_map": GetMap,
     "get_overview": GetOverview,
     "get_path": GetPath,
+    "compare_strength": CompareStrength,
     "list_teams": ListTeams,
     "list_units": ListUnits,
     "get_unit": GetUnit,
@@ -594,6 +643,7 @@ QUERIES: dict[str, type[Params]] = {
 }
 ORDERS: dict[str, type[Params]] = {
     "give_orders": GiveOrders,
+    PLAN_OPENING: PlanOpening,
     "set_group": SetGroup,
     "run_script": RunScript,
     "stop_script": StopScript,

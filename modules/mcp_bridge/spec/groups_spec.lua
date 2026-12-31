@@ -16,6 +16,7 @@ describe("MCP bridge groups", function()
 	local frame ---@type integer
 	local isBlocked ---@type boolean
 	local remembered ---@type McpMemory[]
+	local returned ---@type table<string, integer[]>
 	local spots ---@type { isMetalMap: boolean, metal: McpSpot[] }
 	local features ---@type table<integer, { x: number, z: number, metal: number }>
 	local resources ---@type table<string, number[]> current, storage, pull and income
@@ -68,7 +69,7 @@ describe("MCP bridge groups", function()
 
 	before_each(function()
 		events, given, frame, isBlocked = {}, {}, 3000, false
-		units, remembered = {}, {}
+		units, remembered, returned = {}, {}, {}
 		spots = { isMetalMap = false, metal = {} }
 		features = {}
 		resources = { metal = { 100, 1000, 10, 10 }, energy = { 1000, 1000, 10, 10 } }
@@ -255,6 +256,9 @@ describe("MCP bridge groups", function()
 			record = function(event)
 				events[#events + 1] = event
 			end,
+			onReturned = function(group, unitIDs)
+				returned[group] = unitIDs
+			end,
 		})
 	end)
 
@@ -381,16 +385,18 @@ describe("MCP bridge groups", function()
 			assert.same({ 12 }, tick()[1].unitIDs)
 		end)
 
-		it("leaves alone a unit that got a direct order, until it is hurt anew", function()
+		it("goes on after a direct order", function()
 			units[12].health = 0.1
 			tick()
-			groups:onDirectOrder({ 12 }, false)
-			units[12].order = nil
+			assert.same({}, groups:onDirectOrder({ 12 }, false))
+			units[12].order = { id = MOVE, params = { 900, 0, 900 }, options = {} }
 			assert.same({}, tick(20))
+			arrive()
+			assert.same({}, tick(5))
+			assert.same({ 12 }, tick()[1].unitIDs)
 			units[12].health = 0.9
-			assert.same({}, tick())
-			units[12].health = 0.1
-			assert.equal(1, #tick())
+			tick()
+			assert.same({}, groups:list({}).groups[1].standing_orders.retreat.retreating)
 		end)
 
 		it("keeps those who retreat out of orders to the group", function()
@@ -469,18 +475,36 @@ describe("MCP bridge groups", function()
 			assert.is_nil(table.concat(eventNames(), " "):find("ended"))
 		end)
 
-		it("no longer counts on a unit that got a direct order, until it is added again", function()
+		it("counts on a unit again after its direct order, or at once when it is added", function()
 			set({ group = "army", add = { 11, 12, 13 }, attack_when_gathered = attack })
 			tick()
-			groups:onDirectOrder({ 13 }, false)
-			units[13].order = nil
+			assert.same({ "army" }, groups:onDirectOrder({ 13 }, false))
 			arrive()
+			units[13].order = { id = MOVE, params = { 3000, 0, 900 }, options = {} }
 			assert.same({}, tick(20))
-			assert.is_false(groups:isStandingBy(13))
+			assert.equal(1, groups:list({}).groups[1].on_direct_orders)
+			assert.same({ 13 }, groups:list({ group = "army" }).groups[1].on_direct_orders)
+			arrive()
+			assert.same({}, tick(5))
+			assert.is_true(groups:isStandingBy(13))
+			assert.same({ 13 }, tick()[1].unitIDs)
+			assert.is_nil(groups:list({}).groups[1].on_direct_orders)
+			groups:onDirectOrder({ 13 }, false)
 			set({ group = "army", add = { 13 } })
 			assert.same({ 13 }, tick()[1].unitIDs)
 			arrive()
 			assert.equal(FIGHT, tick()[1].commandID)
+		end)
+
+		it("does not call back those who attack after a direct order", function()
+			attack["repeat"] = true
+			set({ group = "army", add = { 11, 12, 13 }, attack_when_gathered = attack })
+			tick()
+			arrive()
+			assert.equal(FIGHT, tick()[1].commandID)
+			assert.same({}, groups:onDirectOrder({ 11 }, false))
+			arrive()
+			assert.same({}, tick(20))
 		end)
 
 		it("gathers those who come back from a retreat", function()
@@ -744,6 +768,15 @@ describe("MCP bridge groups", function()
 			groups:onDirectOrder({ 11 }, false)
 			addUnit(21, TANK, 1500, 1000, ENEMY_TEAM)
 			assert.same({ 12 }, tick()[1].unitIDs)
+		end)
+
+		it("has a unit back later when a person ordered it", function()
+			tick()
+			arrive()
+			groups:onDirectOrder({ 11 }, true)
+			units[11].x = 3000
+			assert.same({}, tick(30))
+			assert.same({ 11 }, tick()[1].unitIDs)
 		end)
 
 		it("does not go together with gathering for an attack", function()
@@ -1039,9 +1072,30 @@ describe("MCP bridge groups", function()
 		tick()
 		groups:onDirectOrder({ 3 }, true)
 		assert.are.same({ 1 }, groups:getScripted("a"))
-		assert.is_false(groups:isStandingBy(3))
+		assert.is_false(groups:isAway("a"))
 		set({ group = "a", add = { 3 } })
+		assert.are.same({ a = { 3 } }, returned)
 		assert.are.same({ 1, 3 }, groups:getScripted("a"))
+	end)
+
+	it("lends a script its units again after a direct order", function()
+		addUnit(1, TANK, 100, 100)
+		addUnit(2, TANK, 100, 100)
+		set({ group = "a", add = { 1, 2 } })
+		groups:setScripted("a", true)
+		assert.are.same({ "a" }, groups:onDirectOrder({ 1, 2 }, false))
+		units[2].order = { id = MOVE, params = { 900, 0, 900 }, options = {} }
+		assert.is_true(groups:isAway("a"))
+		tick(5)
+		assert.are.same({}, returned)
+		tick()
+		assert.are.same({ a = { 1 } }, returned)
+		assert.are.same({ 1 }, groups:getScripted("a"))
+		assert.is_false(groups:isAway("a"))
+		groups:callTogether("a")
+		assert.are.same({ 1, 2 }, groups:getScripted("a"))
+		units = {}
+		assert.is_false(groups:isAway("a"))
 	end)
 
 	it("lets a group have a script or a standing order that commands all of it, not both", function()

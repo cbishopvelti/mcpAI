@@ -160,7 +160,7 @@ describe("MCP queries", function()
 					end,
 					McpGetSpotPositions = function(isMetal, index)
 						local spot = spots[isMetal and "metal" or "geo"][index]
-						return { { x = spot.x + 24, z = spot.z }, { x = spot.x + 8, z = spot.z } }
+						return { { x = spot.x + 72, z = spot.z }, { x = spot.x + 8, z = spot.z } }
 					end,
 				},
 			},

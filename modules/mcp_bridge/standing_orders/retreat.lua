@@ -63,7 +63,7 @@ function Retreat.tick(troops, order)
 				leaving[#leaving + 1] = member
 			end
 		elseif not member.retreat and fraction < order.below and Troops.GetType(unitID).isMobile then
-			member.retreat = "away"
+			member.retreat, member.direct = "away", nil
 			leaving[#leaving + 1] = member
 			local x, _, z = Spring.GetUnitPosition(unitID)
 			troops.report("retreat", Troops.GetType(unitID).name, x, z)
