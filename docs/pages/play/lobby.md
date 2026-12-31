@@ -14,7 +14,7 @@ the chat gets.
 ## The row of an AI
 
 Its button shows the code, such as `Code 9778`, or the name of the chat once one has joined. Press it to open the window
-with the message to copy, the [instructions](instructions.md) and the setup.
+with the message to copy, the [instructions](instructions.md), the [scripts](scripts.md) and the setup.
 
 **Connect another chat** makes a new code, and ends the old one. Use it when a chat got lost, or to put another in its place.
 

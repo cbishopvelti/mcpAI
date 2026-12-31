@@ -76,6 +76,7 @@ local HELP_TAB = "AI help"
 local WRITE_CAPTION = "AIs may write new scripts during a match"
 local WRITE_TOOLTIP =
 	"A script commands a group of units at the speed of the game. Turned off, AIs can still run those in the list"
+local SCRIPTS_TOOLTIP = "See, edit and turn off the scripts that AIs can run"
 local MOD_OPTION = "mcp_player_client"
 local SELECTOR_NAME = "mcpHelperSelector"
 local CODE_BUTTON_NAME = "mcpCodeButton"
@@ -285,6 +286,12 @@ local function resetHelper()
 	helper = { clientKey = Spring.GetConfigInt(PLAYER_HELP, 0) == 1 and newCode() or nil }
 end
 
+---The library of scripts that AIs can run.
+---@param onClose fun()?
+local function showScripts(onClose)
+	ScriptsWindow.Show({ openDialog = openDialog, addButton = addButton }, onClose)
+end
+
 ---How to connect an AI, with the settings to copy.
 ---@param onClose fun()?
 local function showSetup(onClose)
@@ -308,11 +315,11 @@ local function showSetup(onClose)
 		caption = "Scripts",
 		classname = "option_button",
 		objectOverrideFont = WG.Chobby.Configuration:GetFont(2),
-		tooltip = "See, edit and turn off the scripts that AIs can run",
+		tooltip = SCRIPTS_TOOLTIP,
 		OnClick = {
 			function()
 				dismiss()
-				ScriptsWindow.Show({ openDialog = openDialog, addButton = addButton }, function()
+				showScripts(function()
 					showSetup(onClose)
 				end)
 			end,
@@ -487,26 +494,28 @@ local function fillConnectWindow()
 		addText(60, 40, 4, "Code: " .. clientKey)
 		addText(110, 160, 2, CODE_HELP:format(message))
 		addText(265, 60, 2, waiting ~= "" and WITHOUT_CODE:format(waiting) or WAITING)
-		addButton(dialog, "0%", "27%", "Copy message", "action_button", function(self)
+		addButton(dialog, "0%", "23%", "Copy message", "action_button", function(self)
 			Spring.SetClipboard(message)
 			self:SetCaption("Copied")
 		end)
-		addWindow("28%", "23%", "Instructions", editInstructions)
-		addWindow("52%", "26%", "First time? Set up", showSetup)
+		addWindow("24%", "19%", "Instructions", editInstructions)
+		addWindow("44%", "14%", "Scripts", showScripts)
+		addWindow("59%", "22%", "First time? Set up", showSetup)
 	else
 		local nextStep = window.aiName and AI_NEXT or HELPER_NEXT
 		addText(60, 200, 2, CONNECTED:format(clientName, nextStep))
-		addWindow("44%", "34%", "Instructions", editInstructions)
-		addButton(dialog, "0%", "43%", "Connect another chat", "option_button", function()
+		addWindow("36%", "22%", "Instructions", editInstructions)
+		addWindow("59%", "22%", "Scripts", showScripts)
+		addButton(dialog, "0%", "35%", "Connect another chat", "option_button", function()
 			renewCode(window.aiName)
 			fillConnectWindow()
 		end)
 	end
-	addButton(dialog, "79%", "21%", "Close", "negative_button", window.close)
+	addButton(dialog, "82%", "18%", "Close", "negative_button", window.close)
 end
 
 showConnect = function(aiName)
-	local dialog, close = openDialog(640, 400, function()
+	local dialog, close = openDialog(780, 400, function()
 		connectWindow = nil
 	end)
 	connectWindow = { dialog = dialog, aiName = aiName, close = close }
