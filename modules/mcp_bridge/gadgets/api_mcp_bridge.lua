@@ -123,6 +123,7 @@ local GameFacts = require("modules/mcp_bridge/game_facts")
 local Groups = require("modules/mcp_bridge/groups")
 local Opening = require("modules/mcp_bridge/opening")
 local Orders = require("modules/mcp_bridge/orders")
+local PlannedOpening = require("modules/mcp_bridge/planned_opening")
 local Queries = require("modules/mcp_bridge/queries")
 local Scripts = require("modules/mcp_bridge/scripts/runner")
 local Snapshot = require("modules/mcp_bridge/snapshot")
@@ -183,6 +184,8 @@ local EVENT_CALLINS = {
 ---@field groups McpGroups
 ---@field scripts McpScripts
 ---@field awaitsStart boolean
+---@field plan McpPlannedStep[]? the opening that the game has yet to give
+---@field planned table? what came of it, for the client
 ---@field wasIdle table<UnitID, boolean>
 ---@field isNewFactory table<UnitID, true> finished with nothing to make, and not reported yet
 ---@field lastSpotted table<UnitID, integer> frame at which an enemy last came into sight
@@ -270,6 +273,7 @@ local library = { ---@type McpScriptsLibrary
 local function newView(seat)
 	local teamID = seat.teamID
 	local updates ---@type McpUpdates
+	local view ---@type McpTeamView
 	local earlier = viewsBeforeReload[teamID] or {}
 	viewsBeforeReload[teamID] = nil
 	local kept = isKeptUnread[teamID] and Snapshot.Decode(KeptState.Get(teamID, "state")) or nil
@@ -301,7 +305,11 @@ local function newView(seat)
 			return isIdle(unitID) and not groups:isStandingBy(unitID)
 		end,
 		getOpening = function()
-			return Opening.Describe(teamID, Queries)
+			local opening = Opening.Describe(teamID, Queries)
+			if opening then
+				opening.planned = view.planned
+			end
+			return opening
 		end,
 		send = function(message)
 			Script.LuaUI.McpDeliver(seat.clientID, message, seat.seatID)
@@ -325,7 +333,7 @@ local function newView(seat)
 	end
 	local access = { ctrl = teamID, read = teamID, select = teamID }
 	CallAsTeam(access, rememberVisible, teamID)
-	return {
+	view = {
 		seat = seat,
 		allyTeamID = Spring.GetTeamAllyTeamID(teamID),
 		access = access,
@@ -344,6 +352,7 @@ local function newView(seat)
 		kept = {},
 		mustKeep = true,
 	}
+	return view
 end
 
 ---Has the next saved game hold the client's groups, scripts and settings as they are now.
@@ -461,6 +470,17 @@ function methods.list_scripts(teamID, params)
 		library = Script.LuaUI.McpListScripts(),
 		may_write = mayWriteScripts(),
 	}
+end
+
+function methods.plan_opening(teamID, params)
+	local err = PlannedOpening.Check(params.steps)
+	if err then
+		return nil, err
+	elseif Spring.GetGameFrame() >= START_FRAMES then
+		return nil, "The match is under way. Use give_orders"
+	end
+	views[teamID].plan = params.steps
+	return { steps = #params.steps }
 end
 
 function methods.set_updates(teamID, params)
@@ -818,13 +838,45 @@ local function showRunningScripts()
 	end
 end
 
+---Gives the opening that the client planned, unless its builder has orders already.
+---@param view McpTeamView
+---@param frame integer
+local function runPlan(view, frame)
+	if frame >= START_FRAMES then
+		view.plan = nil
+		return
+	end
+	local teamID = view.seat.teamID
+	local builderID = Spring.GetTeamUnitsByDefs(teamID, workerDefIDs)[1]
+	if not builderID or not Script.LuaUI.McpGetSpots() then
+		return -- a moment later
+	end
+	local steps = view.plan --[[@as McpPlannedStep[] ]]
+	view.plan = nil
+	if not isIdle(builderID) then
+		return
+	end
+	local orders = PlannedOpening.MakeOrders(steps, builderID, Teams.GetFaction(teamID))
+	local results = assert(Orders.give_orders(teamID, { orders = orders }, view.groups)).results
+	local problems = {}
+	for i, result in ipairs(results) do
+		if not result.ok then
+			problems[#problems + 1] = result.error
+		end
+	end
+	view.planned = { done = #orders - #problems, problems = problems[1] and problems or nil }
+end
+
 function gadget:GameFrame(frame)
 	local count = table.count(views)
 	for _, view in pairs(views) do
-		if view.awaitsStart then
+		if view.awaitsStart and frame > 0 then
 			-- the engine's own GameStart does not come in Zero-K
 			view.awaitsStart = false
 			view.updates:record({ event = "game_start" }, frame)
+		end
+		if view.plan and frame > 0 then
+			try(view, runPlan, view, frame)
 		end
 		try(view, view.scripts.tick, view.scripts, frame, SCRIPT_MILLISECONDS / count)
 	end

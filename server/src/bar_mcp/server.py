@@ -28,6 +28,7 @@ from bar_mcp.tools import (
     JOIN,
     MAX_WAIT_SECONDS,
     METHODS,
+    PLAN_OPENING,
     WAIT_FOR_UPDATE,
     JoinWithCode,
     Params,
@@ -206,7 +207,7 @@ class BridgeServer(Server):
             return await self._wait_for_seat(game)
         sent = params.model_dump(exclude_none=True)
         then_wait = sent.pop("then_wait", False) and not self.channel
-        result = await game.request(name, sent)
+        result = await (game.plan_opening(sent) if name == PLAN_OPENING else game.request(name, sent))
         if name == "give_orders":
             result = digest_order_results(result, sent["orders"])
         if not then_wait or has_failed_orders(result):

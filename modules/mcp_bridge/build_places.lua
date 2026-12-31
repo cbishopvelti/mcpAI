@@ -77,6 +77,23 @@ local function canBuildAt(queued, unitDefID, x, z, facing)
 		and not buildSites.FindOverlap(queued, { defID = unitDefID, x = x, z = z, facing = facing })
 end
 
+---Whether an extractor is on its way there. A spot has several places that do not overlap, but the first extractor takes it all.
+---@param spot McpSpot
+---@param isMetal boolean
+---@param queued McpBuildSite[]
+---@return boolean
+local function isClaimed(spot, isMetal, queued)
+	for _, site in ipairs(queued) do
+		if
+			isExtractor(UnitDefs[site.defID], isMetal)
+			and math.distance2dSquared(site.x, site.z, spot.x, spot.z) <= Game.extractorRadius ^ 2
+		then
+			return true
+		end
+	end
+	return false
+end
+
 ---@param teamID TeamID
 ---@param unitDefID UnitDefID
 ---@param spots McpSpot[]
@@ -89,7 +106,7 @@ local function findSpotPosition(teamID, unitDefID, spots, isMetal, queued, area,
 	local best, bestDistance = nil, area.radius * area.radius
 	for index, spot in ipairs(spots) do
 		local distance = math.distance2dSquared(spot.x, spot.z, area.x, area.z)
-		if distance <= bestDistance then
+		if distance <= bestDistance and not isClaimed(spot, isMetal, queued) then
 			local positions
 			local occupantID = getSpotOccupant(spot, isMetal)
 			if not occupantID then

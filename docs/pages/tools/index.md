@@ -29,6 +29,7 @@ them is the AI. The examples are from a match of Beyond All Reason on the map Su
 | [`find_build_position`](queries.md#find_build_position) | The nearest legal place for a building |
 | **[Giving orders](orders.md)** | |
 | [`give_orders`](orders.md#give_orders) | Every command to units |
+| [`plan_opening`](orders.md#plan_opening) | Say before the match what to build first |
 | **[Groups and standing orders](groups.md)** | |
 | [`set_group`](groups.md#set_group) | Name a group and give it rules |
 | [`list_groups`](groups.md#list_groups) | How each group is doing |
