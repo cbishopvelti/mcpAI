@@ -30,7 +30,7 @@ The [server's README](server/README.md) says how to connect chats, and what to d
 
 For Zero-K, do the same in the Zero-K data folder, and in step 3 name that folder after `--install-lobby`. See [Zero-K](#zero-k).
 
-To update, close the lobby, pull, and do step 3 again. Then restart the MCP client.
+To update, close the lobby, pull, and do step 3 again. The MCP client can stay open: see [Updates of the server](server/README.md#updates-of-the-server).
 
 ### If you used it from a fork of the game
 

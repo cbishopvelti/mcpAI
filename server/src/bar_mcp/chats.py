@@ -20,11 +20,14 @@ from bar_mcp.server import (
     THEN_WAIT_INSTRUCTIONS,
     WAIT_INSTRUCTIONS,
     BridgeServer,
+    unwrap,
 )
 from bar_mcp.tools import (
+    CALL_TOOL,
     JOIN,
     METHODS,
     WAIT_FOR_UPDATE,
+    CallTool,
     Code,
     Params,
     WaitForUpdate,
@@ -101,7 +104,7 @@ class ChatServer(BridgeServer):
     def __init__(self, port: int) -> None:
         super().__init__(Game(port), instructions=CHAT_INSTRUCTIONS)
         self._port = port
-        self._tools = METHODS | {WAIT_FOR_UPDATE: WaitForUpdate, "leave": Leave}
+        self._tools = METHODS | {WAIT_FOR_UPDATE: WaitForUpdate, "leave": Leave, CALL_TOOL: CallTool}
         self._players: dict[str, ChatPlayer] = {}
         self._outdated: set[str] = set()
 
@@ -118,6 +121,31 @@ class ChatServer(BridgeServer):
             for name in list(self._players):
                 await self._remove(name)
 
+    def _games(self) -> list[Game]:
+        return [player.game for player in self._players.values()]
+
+    def _export(self) -> dict[str, Any]:
+        players = [
+            {"name": name, "code": player.code, "silent_for": time.monotonic() - player.last_call, "game": player.game.export()}
+            for name, player in self._players.items()
+        ]
+        return {"players": players, "outdated": list(self._outdated)}
+
+    def _restore(self, state: dict[str, Any]) -> None:
+        self._outdated.update(state.get("outdated") or [])
+        for player in state.get("players") or []:
+            game = Game(self._port)
+            game.restore(player.get("game") or {})
+            self._add(player["name"], game, player.get("code")).last_call -= player.get("silent_for") or 0
+
+    def _add(self, name: str, game: Game, code: str | None) -> ChatPlayer:
+        player = self._players[name] = ChatPlayer(game, code, asyncio.create_task(game.play(name)))
+        return player
+
+    def _tells_changes(self, game: Game) -> bool:
+        # A chat that is just joining hears it with its next call.
+        return game is not self.game and super()._tells_changes(game)
+
     def _choose_wait(self, game: Game) -> float:
         if len(self._players) == 1 and game.inbox.seat is not None:
             return super()._choose_wait(game)
@@ -125,7 +153,7 @@ class ChatServer(BridgeServer):
             return BETWEEN_MATCHES_WAIT_SECONDS
         return SHARED_WAIT_SECONDS
 
-    async def _list_tools(self, ctx: Any, params: types.PaginatedRequestParams | None) -> types.ListToolsResult:
+    def _describe_tools(self) -> list[types.Tool]:
         tools = [describe(JOIN, Join)]
         for name, model in self._tools.items():
             tool = describe(name, model)
@@ -133,11 +161,11 @@ class ChatServer(BridgeServer):
             schema["properties"] = {"player": PLAYER} | schema.get("properties", {})
             schema["required"] = ["player", *schema.get("required", [])]
             tools.append(tool)
-        return types.ListToolsResult(tools=tools)
+        return tools
 
     async def _call_tool(self, ctx: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
-        arguments = dict(params.arguments or {})
-        if params.name == JOIN:
+        tool, arguments = unwrap(params)
+        if tool == JOIN:
             return await self._respond(self.game, self._join(arguments))
         name = arguments.pop("player", None)
         player = self._players.get(name) if isinstance(name, str) else None
@@ -145,9 +173,9 @@ class ChatServer(BridgeServer):
             return await self._respond(self.game, self._refuse(name))
         player.calls_running += 1
         try:
-            if params.name == "leave":
+            if tool == "leave":
                 return await self._respond(self.game, self._leave(name))
-            return await self._respond(player.game, self._run_tool(player.game, params.name, arguments))
+            return await self._respond(player.game, self._run_tool(player.game, tool, arguments))
         finally:
             player.calls_running -= 1
             player.last_call = time.monotonic()
@@ -169,7 +197,7 @@ class ChatServer(BridgeServer):
         # Made from the name, so that a team picked in the lobby is still this chat's after Claude Desktop restarts.
         key = wanted.code or hashlib.sha256(name.encode()).hexdigest()[:16]
         game = Game(self._port, client_key=key, own_team=wanted.help_user)
-        self._players[name] = ChatPlayer(game, wanted.code, asyncio.create_task(game.play(name)))
+        self._add(name, game, wanted.code)
         return {"player": name} | await self._wait_for_seat(game)
 
     async def _leave(self, name: str) -> dict[str, Any]:

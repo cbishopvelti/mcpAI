@@ -12,10 +12,12 @@ from typing import Any
 
 from bar_mcp.chats import Join, Leave
 from bar_mcp.tools import (
+    CALL_TOOL,
     JOIN,
     METHODS,
     ORDERS,
     WAIT_FOR_UPDATE,
+    CallTool,
     JoinWithCode,
     WaitForUpdate,
     describe,
@@ -28,7 +30,7 @@ BRIDGE_README = "modules/mcp_bridge/README.md"
 BLOB = "https://github.com/cbishopvelti/mcpAI/blob/main/"
 MARKER = re.compile(r"^\{\{ (\w+) (.+?) \}\}$", re.MULTILINE)
 
-TOOLS = METHODS | {JOIN: Join, "join_with_code": JoinWithCode, WAIT_FOR_UPDATE: WaitForUpdate, "leave": Leave}
+TOOLS = METHODS | {JOIN: Join, "join_with_code": JoinWithCode, WAIT_FOR_UPDATE: WaitForUpdate, "leave": Leave, CALL_TOOL: CallTool}
 RANGE_WORDS = {
     "minimum": "at least {}",
     "exclusiveMinimum": "above {}",
@@ -54,7 +56,7 @@ def fill_tool(name: str) -> str:
     shown.add(name)
     tool = describe(name, TOOLS[name])
     schema = tool.input_schema
-    kind = "Acts" if name in ORDERS or name in (JOIN, "join_with_code", "leave") else "Reads only"
+    kind = "Acts" if name in ORDERS or name in (JOIN, "join_with_code", "leave", CALL_TOOL) else "Reads only"
     parts = [f"*{kind}.*", space_lists(tool.description or ""), list_parameters(schema)]
     if result := find_results().get(name):
         parts.append(f"**Result:** {result}")

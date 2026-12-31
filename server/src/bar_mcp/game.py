@@ -11,7 +11,7 @@ import logging
 import random
 import secrets
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from typing import Any
 
 from bar_mcp.digest import digest_update, merge_events
@@ -107,6 +107,17 @@ class Seat:
     starting: bool = field(default=False, compare=False)
 
 
+def restore_seat(state: Any) -> Seat | None:
+    if not isinstance(state, dict):
+        return None
+    return Seat(**{item.name: state.get(item.name) for item in fields(Seat)})
+
+
+def to_tuple(value: Any) -> Any:
+    """JSON has no tuples."""
+    return tuple(map(to_tuple, value)) if isinstance(value, list) else value
+
+
 class Inbox:
     """What the LLM has yet to read: which team it plays, if that changed, and the updates since, merged into one."""
 
@@ -131,6 +142,40 @@ class Inbox:
         self.seat = self.lobby = self._told_seat = self._told_pick = self._told_place = self._update = self._known_summary = None
         self._lessons = self._told_lessons = None
         self.over_since = None
+        self._note_filled()
+
+    def export(self) -> dict[str, Any]:
+        """All of it as JSON, for the server that takes over from this one."""
+        return {
+            "seat": self.seat and asdict(self.seat),
+            "no_seat_reason": self.no_seat_reason,
+            "lobby": self.lobby,
+            "over_for": None if self.over_since is None else time.monotonic() - self.over_since,
+            "has_plan": self.has_plan,
+            "told_seat": self._told_seat and asdict(self._told_seat),
+            "told_pick": self._told_pick,
+            "told_place": self._told_place,
+            "lessons": self._lessons,
+            "told_lessons": self._told_lessons,
+            "update": self._update,
+            "known_summary": self._known_summary,
+        }
+
+    def restore(self, state: dict[str, Any]) -> None:
+        """Go on from what `export` of another version gave."""
+        self.seat = restore_seat(state.get("seat"))
+        self.no_seat_reason = state.get("no_seat_reason") or self.no_seat_reason
+        self.lobby = state.get("lobby")
+        over_for = state.get("over_for")
+        self.over_since = None if over_for is None else time.monotonic() - over_for
+        self.has_plan = bool(state.get("has_plan"))
+        self._told_seat = restore_seat(state.get("told_seat"))
+        self._told_pick = state.get("told_pick")
+        self._told_place = to_tuple(state.get("told_place"))
+        self._lessons = state.get("lessons")
+        self._told_lessons = state.get("told_lessons")
+        self._update = state.get("update")
+        self._known_summary = state.get("known_summary")
         self._note_filled()
 
     def set_seat(
@@ -304,6 +349,35 @@ class Game:
         self._plan: dict[str, Any] | None = None
         self._planned_game: Any = None  # the match that has the plan already
         self._sending_plan: asyncio.Task[None] | None = None
+
+    @property
+    def in_match(self) -> bool:
+        """Whether it plays a team right now."""
+        return self._writer is not None and self.inbox.seat is not None and self.inbox.lobby is None
+
+    def export(self) -> dict[str, Any]:
+        """What a new server needs to go on in this one's place, as JSON."""
+        return {
+            "client_key": self.client_key,
+            "own_team": self.own_team,
+            "plan": self._plan,
+            "planned_game": self._planned_game,
+            "previous": self._previous,
+            "tallied_game": self._tallied_game,
+            "tally": self.tally.export(),
+            "inbox": self.inbox.export(),
+        }
+
+    def restore(self, state: dict[str, Any]) -> None:
+        """Go on from what `export` of another version gave. Call this before `play`."""
+        self.client_key = state.get("client_key") or self.client_key
+        self.own_team = bool(state.get("own_team"))
+        self._plan = state.get("plan")
+        self._planned_game = state.get("planned_game")
+        self._previous = state.get("previous")
+        self._tallied_game = state.get("tallied_game")
+        self.tally.restore(state.get("tally") or {})
+        self.inbox.restore(state.get("inbox") or {})
 
     @property
     def problem(self) -> str | None:

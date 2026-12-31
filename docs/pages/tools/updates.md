@@ -232,3 +232,7 @@ update once Claude has made no call for 5 seconds.
 !!! note
 
     Channel mode is tested against the protocol only, not yet in a full match.
+
+## call_tool
+
+{{ tool call_tool }}

@@ -29,7 +29,7 @@ You need the same things as for [Beyond All Reason](install.md#what-you-need).
    games, and keeps the name `beyond-all-reason`.
 5. Start the lobby, and add an **AI over MCP** in a skirmish. From here it goes as in [your first match](first-match.md).
 
-To update, pull and do step 3 again in each game's folder, then restart the client.
+To update, pull and do step 3 again in each game's folder. The server [changes by itself](install.md#update).
 
 Play one of the games at a time, because both use the same port.
 
