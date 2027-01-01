@@ -19,6 +19,8 @@ local TURRET_MARGIN = 200 -- elmos beyond the range of a turret, for a fight tha
 local FRONT_RADIUS = 1200 -- elmos to an enemy, from which a group is about to fight
 local FIGHT_RADIUS = 1500 -- elmos around that place, for enemies and for the group itself
 local HELP_RADIUS = 1000 -- elmos, for others on the team's side
+local WELL_SCOUTED = 0.9 -- share of the area from which an army there would have been seen
+local MODEL_SHARE = 0.25 -- of the metal of an army, that the enemies seen must be worth to stand for the rest of it
 
 ---@class McpForce
 ---@field units table<string, integer>
@@ -33,6 +35,7 @@ local HELP_RADIUS = 1000 -- elmos, for others on the team's side
 ---@field surfaceDamage number per second, against what is not in the air
 ---@field airDamage number
 ---@field turretDamage number the part of surfaceDamage that buildings do
+---@field turretMetal number the part of metal that is in buildings
 
 ---@return McpForce
 local function newForce()
@@ -49,6 +52,7 @@ local function newForce()
 		surfaceDamage = 0,
 		airDamage = 0,
 		turretDamage = 0,
+		turretMetal = 0,
 	}
 end
 
@@ -71,10 +75,20 @@ local function addUnit(force, unitDef, health)
 	force.count = force.count + 1
 	if (unitDef.speed or 0) == 0 then
 		force.turretDamage = force.turretDamage + surface
+		force.turretMetal = force.turretMetal + (unitDef.metalCost or 0)
 	end
 	force.metal = force.metal + (unitDef.metalCost or 0)
 	local range = unitKinds.GetSurfaceRange(unitDef)
 	force.range, force.reach = math.max(force.range, range), force.reach + range * surface
+end
+
+---@param teamID TeamID
+---@return UnitID[]
+local function getArmy(teamID)
+	return table.filterArray(Spring.GetTeamUnits(teamID), function(unitID)
+		local unitDefID = Spring.GetUnitDefID(unitID)
+		return unitKinds.GetKind(unitDefID) == "combat" and UnitDefs[unitDefID].speed > 0
+	end)
 end
 
 ---@param teamID TeamID
@@ -92,10 +106,7 @@ local function readOwn(teamID, params, groups)
 		end
 		return unitIDs
 	elseif params.unit_ids == nil then
-		return table.filterArray(Spring.GetTeamUnits(teamID), function(unitID)
-			local unitDefID = Spring.GetUnitDefID(unitID)
-			return unitKinds.GetKind(unitDefID) == "combat" and UnitDefs[unitDefID].speed > 0
-		end)
+		return getArmy(teamID)
 	elseif type(params.unit_ids) ~= "table" then
 		return nil, "unit_ids must be a list of unit IDs"
 	end
@@ -247,6 +258,15 @@ local function getAdvantage(own, enemy)
 	return math.floor(advantage * 100 + 0.5) / 100
 end
 
+---@param force McpForce
+---@param model McpForce
+---@param share number
+local function addShare(force, model, share)
+	for _, key in ipairs({ "surfaceHealth", "airHealth", "surfaceDamage", "airDamage", "reach", "metal" }) do
+		force[key] = force[key] + model[key] * share
+	end
+end
+
 ---Counts each dot on radar as the average enemy unit seen lately, or as the average of the team's units when there is none.
 ---@param force McpForce
 ---@param own McpForce
@@ -256,24 +276,60 @@ local function guessUnknown(force, own, enemies)
 	local seen = gatherSeen(enemies)
 	local model = seen.count > 0 and seen or own
 	if force.unknown > 0 and model.count > 0 then
-		local share = force.unknown / model.count
-		for _, key in ipairs({ "surfaceHealth", "airHealth", "surfaceDamage", "airDamage", "reach", "metal" }) do
-			force[key] = force[key] + model[key] * share
-		end
+		addShare(force, model, force.unknown / model.count)
 		force.units[UNKNOWN_UNIT] = force.unknown
 	end
 	return seen.count > 0
 end
 
+---The army that may stand unseen in a place that is badly scouted. The enemy is taken to have as much as the team, or as
+---much as the team saw of it when that is more, wherever the team does not know it to be somewhere else.
+---@param teamID TeamID
+---@param known McpForce the enemies at the place
+---@param enemies McpEnemyGroups
+---@param x number
+---@param z number
+---@param radius number
+---@param unseenShare number of the place
+---@return McpForce? hidden nil when it is not worth a thought
+local function guessHidden(teamID, known, enemies, x, z, radius, unseenShare)
+	local army, seen = gatherOwn(getArmy(teamID)), gatherSeen(enemies)
+	local elsewhere = 0
+	for _, contact in ipairs(enemies:getVisible()) do
+		local unitDef = UnitDefs[contact.defID]
+		local isOutside = math.distance2dSquared(contact.x, contact.z, x, z) > radius * radius
+		if isOutside and unitDef and (unitDef.speed or 0) > 0 and isArmed(unitDef) then
+			elsewhere = elsewhere + (unitDef.metalCost or 0)
+		end
+	end
+	local metal = (math.max(army.metal, seen.metal) - elsewhere - (known.metal - known.turretMetal)) * unseenShare
+	local model = seen.metal >= army.metal * MODEL_SHARE and seen or army
+	if metal <= 0 or model.metal <= 0 then
+		return nil
+	end
+	local hidden = newForce()
+	addShare(hidden, model, metal / model.metal)
+	return hidden
+end
+
 ---What makes the result less than it seems.
 ---@param enemy McpForce
 ---@param isLikeSeen boolean
----@param isInSight boolean
+---@param scouted number share of the place
+---@param hidden McpForce?
 ---@return string?
-local function getWarning(enemy, isLikeSeen, isInSight)
+local function getWarning(enemy, isLikeSeen, scouted, hidden)
 	local total = enemy.count + enemy.unknown
-	if total == 0 then
-		return not isInSight and "You do not see this place. There may be enemies that you do not know of" or nil
+	if hidden then
+		return string.format(
+			"You have seen %d%% of this place lately. advantage takes an army worth %d metal to stand there unseen, "
+				.. "and at_best only what you know of. Scout before you attack",
+			math.floor(scouted * 100 + 0.5),
+			math.floor(hidden.metal + 0.5)
+		)
+	elseif total == 0 then
+		return scouted < WELL_SCOUTED and "You have not seen all of this place lately. There may be enemies there"
+			or nil
 	elseif enemy.unknown < total * MANY_DOTS then
 		return nil
 	end
@@ -310,9 +366,10 @@ local Strength = {}
 ---@param params table
 ---@param groups McpGroups
 ---@param enemies McpEnemyGroups
+---@param sightMap McpSightMap
 ---@return table? result
 ---@return string? err
-function Strength.Compare(teamID, params, groups, enemies)
+function Strength.Compare(teamID, params, groups, enemies, sightMap)
 	local x, z, radius = params.x, params.z, params.radius or DEFAULT_RADIUS
 	if type(x) ~= "number" or type(z) ~= "number" then
 		return nil, "`x` and `z` must be numbers in elmos"
@@ -329,13 +386,21 @@ function Strength.Compare(teamID, params, groups, enemies)
 	end
 	local enemy = gatherEnemies(teamID, enemies, x, z, radius, false)
 	local isLikeSeen = guessUnknown(enemy, own, enemies)
-	local isInSight = Spring.IsPosInLos(x, Spring.GetGroundHeight(x, z), z)
+	local yours, theirs, atBest = describe(own), describe(enemy), getAdvantage(own, enemy)
+	local scouted = sightMap:getShare(x, z, radius, (Spring.GetGameFrame()))
+	local hidden = scouted < WELL_SCOUTED and guessHidden(teamID, enemy, enemies, x, z, radius, 1 - scouted) or nil
+	local advantage = atBest
+	if hidden then
+		addShare(enemy, hidden, 1)
+		advantage = getAdvantage(own, enemy)
+	end
 	return {
-		yours = describe(own),
-		enemy = describe(enemy),
-		advantage = getAdvantage(own, enemy),
-		in_sight = isInSight,
-		warning = getWarning(enemy, isLikeSeen, isInSight),
+		yours = yours,
+		enemy = theirs,
+		advantage = advantage,
+		at_best = hidden and atBest or nil,
+		scouted = math.floor(scouted * 100 + 0.5) / 100,
+		warning = getWarning(enemy, isLikeSeen, scouted, hidden),
 	}
 end
 

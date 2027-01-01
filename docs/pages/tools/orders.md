@@ -69,7 +69,13 @@ An AI needs seconds for each answer, so in BAR the game steers the armed ground 
 - Units that only lose to enemies of longer range, and can't get close to them, fall back to the nearest turret or factory.
   The AI hears of it with a `fell_back` event.
 
+With `commit: true` in the order, units do not fall back, and no standing order but `stay_within` calls them off.
+
 `move` and `attack` do none of this, and neither do scripted groups or your own units. In Zero-K the game's own unit AI does it.
+
+## Arriving together
+
+{{ section modules/mcp_bridge/README.md # Arriving together }}
 
 ## `plan_opening`
 
