@@ -79,7 +79,7 @@ function ScriptsWindow.Show(tools, onClose)
 	local left = LIST_WIDTH + 25
 	local function addBox(y, label)
 		addText(left, y + 6, 20, 2, label)
-		return Chili.EditBox:New({
+		return Chili.EditBox:New(TextArea.WithPointer({
 			x = left + 120,
 			right = 10,
 			y = y,
@@ -87,7 +87,7 @@ function ScriptsWindow.Show(tools, onClose)
 			text = "",
 			objectOverrideFont = Configuration:GetFont(2),
 			parent = dialog,
-		})
+		}))
 	end
 	local nameBox = addBox(80, "Name")
 	local descriptionBox = addBox(115, "What it does")

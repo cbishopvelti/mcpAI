@@ -75,8 +75,8 @@ Quit your MCP client completely and start it again only when:
 
 ## Remove
 
-Delete `LuaMenu/Widgets/gui_mcp_ai_list.lua`, the folder `LuaMenu/mcp_bridge` and `games/mcpAI.sdd`, and take
-`beyond-all-reason` out of your MCP client's settings. Replays and saved games of matches that ran with the add-on need it
-to open.
+Delete `LuaMenu/Widgets/gui_mcp_ai_list.lua`, the folder `LuaMenu/mcp_bridge`, the pictures `anims/mcp_text_*.png` and
+`games/mcpAI.sdd`, and take `beyond-all-reason` out of your MCP client's settings. Replays and saved games of matches that
+ran with the add-on need it to open.
 
 Your own texts and scripts stay behind: the scripts are in `LuaUI/Config/MCPScripts.json`.

@@ -6,6 +6,8 @@ local TextEditor = VFS.Include("LuaMenu/mcp_bridge/text_editor.lua", nil, VFS.RA
 local WHEEL_LINES = 3
 local BAR_WIDTH = 4
 local NO_COLOR = { 0, 0, 0, 0 }
+local POINTER = "McpText" -- the engine's name for the mouse pointer over text
+local LARGE_SCREEN = 5000000 -- pixels, from where the lobby's own pointer is the larger one too
 
 local TextArea = {}
 
@@ -70,6 +72,30 @@ local KEYS = {
 	"x",
 }
 
+local function showTextPointer()
+	local width, height = Spring.GetScreenGeometry()
+	local file = width * height > LARGE_SCREEN and "mcp_text_36" or "mcp_text_24"
+	-- Assigned each time, since the engine forgets it after a match. Without the file the pointer would be invisible.
+	if VFS.FileExists("anims/" .. file .. "_0.png", VFS.RAW) then
+		Spring.AssignMouseCursor(POINTER, file, false)
+		Spring.SetMouseCursor(POINTER)
+	end
+end
+
+local function showNormalPointer()
+	Spring.SetMouseCursor("cursornormal")
+end
+
+---Makes the mouse pointer a text cursor while it is over the box.
+---@param settings table for an EditBox
+---@return table settings the same ones
+function TextArea.WithPointer(settings)
+	settings.OnMouseOver = { showTextPointer }
+	settings.OnMouseOut = { showNormalPointer }
+	settings.OnDispose = { showNormalPointer } -- a window that closes under the mouse sends no OnMouseOut
+	return settings
+end
+
 ---@param settings table for the EditBox, with a font in `objectOverrideFont`
 ---@return table area with `GetValue()` and `SetValue(text)`
 function TextArea.New(settings)
@@ -81,7 +107,7 @@ function TextArea.New(settings)
 	settings.text = ""
 	settings.hint = ""
 	settings.cursorColor = NO_COLOR -- the box would draw its own at the start
-	local area = WG.Chili.EditBox:New(settings)
+	local area = WG.Chili.EditBox:New(TextArea.WithPointer(settings))
 	local editor = TextEditor.new(function(text)
 		return font:GetTextWidth(text)
 	end, 1)
