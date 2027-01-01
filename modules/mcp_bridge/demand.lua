@@ -1,6 +1,7 @@
 -- What a team's metal and energy are wanted for. The engine tells only the sums.
 
 local GameFacts = require("modules/mcp_bridge/game_facts")
+local Waiting = require("modules/mcp_bridge/waiting")
 
 local MAX_ROWS = 8
 local MAX_BUILDERS = 12 -- IDs in one row
@@ -25,17 +26,6 @@ local function round(value)
 	return math.floor(value * 10 + 0.5) / 10
 end
 
----@param unitID UnitID
----@return boolean
-local function isWaiting(unitID)
-	-- only factories have a build queue
-	local queue = Spring.GetFactoryCommands(unitID, 1)
-	if queue then
-		return queue[1] ~= nil and queue[1].id == CMD.WAIT
-	end
-	return Spring.GetUnitCurrentCommand(unitID) == CMD.WAIT
-end
-
 ---What the unit would use for its building at full speed, however short the resources are.
 ---@param unitID UnitID
 ---@param unitDef UnitDef
@@ -45,7 +35,7 @@ end
 local function getConstruction(unitID, unitDef)
 	local siteID = (unitDef.buildSpeed or 0) > 0 and Spring.GetUnitIsBuilding(unitID)
 	local siteDef = siteID and Spring.GetUnitIsBeingBuilt(siteID) and UnitDefs[Spring.GetUnitDefID(siteID)]
-	if not siteDef or isWaiting(unitID) then
+	if not siteDef or Waiting.IsWaiting(unitID) then
 		return nil, 0, 0
 	end
 	local share = unitDef.buildSpeed / math.max(siteDef.buildTime, 1)

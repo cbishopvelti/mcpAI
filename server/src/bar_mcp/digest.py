@@ -12,12 +12,15 @@ MERGE_RADIUS = 1000  # elmos
 UNIT_COUNTS = {"unit_destroyed", "enemy_spotted", "enemy_destroyed"}
 UNIT_IDS = {"unit_finished", "unit_idle", "army_idle"}
 UNIT_NAMES = {"under_attack"}
+FIGHT = "fight"
 
 # The same all match long, or of no use to an LLM that did not ask.
 ONLY_AT_FIRST = {"frame", "wind"}
 UNIT_TOTALS = ("own_units", "visible_enemies", "remembered_enemies")
 RESOURCES = ("metal", "energy")
 IDLE_UNITS = ("idle_builders", "idle_factories")
+# Easily forgotten, so said each time as long as there are any.
+REMINDERS = {"paused_factories"}
 
 
 def digest_update(update: dict[str, Any], known: dict[str, Any] | None) -> dict[str, Any]:
@@ -47,7 +50,7 @@ def find_changes(summary: dict[str, Any], known: dict[str, Any]) -> dict[str, An
                 changes[key] = counts
         elif key in RESOURCES and isinstance(value, dict) and isinstance(before, dict):
             changes[key] = shorten_resource(value, before)
-        elif key == "time" or value != before:
+        elif key == "time" or value != before or (key in REMINDERS and value):
             changes[key] = value
     return changes
 
@@ -77,6 +80,9 @@ def merge_events(events: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     for event in events:
         event = {key: value for key, value in event.items() if key != "frame"}
         kind = event.get("event")
+        if kind == FIGHT and (fight := next((other for other in merged if goes_on(other, event)), None)):
+            add_fight(fight, event)
+            continue
         if kind not in UNIT_COUNTS | UNIT_IDS | UNIT_NAMES or not is_placed(event):
             merged.append(event)
             continue
@@ -102,6 +108,26 @@ def near(a: dict[str, Any], b: dict[str, Any]) -> bool:
     return (a["x"] - b["x"]) ** 2 + (a["z"] - b["z"]) ** 2 <= MERGE_RADIUS**2
 
 
+def goes_on(earlier: dict[str, Any], event: dict[str, Any]) -> bool:
+    return earlier.get("event") == FIGHT and is_placed(earlier) and is_placed(event) and near(earlier, event)
+
+
+def add_fight(fight: dict[str, Any], event: dict[str, Any]) -> None:
+    """The sum of what was lost and killed, and all else as it stands in the later one."""
+    earlier = dict(fight)
+    fight.clear()
+    fight |= event
+    fight["since"] = min(earlier["since"], event["since"])
+    for key in ("metal_lost", "metal_killed"):
+        fight[key] = earlier[key] + event[key]
+    for key in ("lost", "killed"):
+        if earlier.get(key):
+            counts = event.get(key, {})
+            fight[key] = {name: earlier[key].get(name, 0) + counts.get(name, 0) for name in earlier[key] | counts}
+    if unknown := earlier.get("unknown_attacker"):
+        fight["unknown_attacker"] = merge_unknown(unknown, event.get("unknown_attacker"))
+
+
 def add_event(entry: dict[str, Any], event: dict[str, Any]) -> None:
     kind, units = entry["event"], entry["units"]
     name, count = event.get("name", "unknown"), event.get("count", 1)
@@ -119,7 +145,7 @@ def add_event(entry: dict[str, Any], event: dict[str, Any]) -> None:
 
 
 def merge_unknown(before: Any, unknown: Any) -> Any:
-    """The least range by direction, the longest where there are several. True when no direction is known."""
+    """The least range by direction and weapon, the longest where there are several. True when no direction is known."""
     ranges = dict(before) if isinstance(before, dict) else {}
     if isinstance(unknown, dict):
         for direction, least in unknown.items():

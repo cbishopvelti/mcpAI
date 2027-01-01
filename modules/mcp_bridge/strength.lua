@@ -77,6 +77,16 @@ local function addUnit(force, unitDef, health)
 	force.range, force.reach = math.max(force.range, range), force.reach + range * surface
 end
 
+---All of the team's units that are there to fight and can move.
+---@param teamID TeamID
+---@return UnitID[]
+local function getArmy(teamID)
+	return table.filterArray(Spring.GetTeamUnits(teamID), function(unitID)
+		local unitDefID = Spring.GetUnitDefID(unitID)
+		return unitKinds.GetKind(unitDefID) == "combat" and UnitDefs[unitDefID].speed > 0
+	end)
+end
+
 ---@param teamID TeamID
 ---@param params table
 ---@param groups McpGroups
@@ -92,10 +102,7 @@ local function readOwn(teamID, params, groups)
 		end
 		return unitIDs
 	elseif params.unit_ids == nil then
-		return table.filterArray(Spring.GetTeamUnits(teamID), function(unitID)
-			local unitDefID = Spring.GetUnitDefID(unitID)
-			return unitKinds.GetKind(unitDefID) == "combat" and UnitDefs[unitDefID].speed > 0
-		end)
+		return getArmy(teamID)
 	elseif type(params.unit_ids) ~= "table" then
 		return nil, "unit_ids must be a list of unit IDs"
 	end
@@ -303,7 +310,7 @@ local function describe(force)
 	}
 end
 
-local Strength = {}
+local Strength = { GetArmy = getArmy }
 
 ---To be called as the team.
 ---@param teamID TeamID

@@ -16,6 +16,7 @@ local teams = require("modules/mcp_bridge/teams")
 local unitBlocking = require("common/unitBlocking")
 local unitKinds = require("modules/mcp_bridge/unit_kinds")
 local userFirestate = require("modules/custom_firestate_defs")
+local waiting = require("modules/mcp_bridge/waiting")
 
 local LIST_UNITS_LIMIT = 100
 local LIST_UNITS_LIMIT_MAX = 500
@@ -436,7 +437,7 @@ end
 
 function queries.get_summary(teamID)
 	local ownUnits, visibleEnemies = {}, {}
-	local idleBuilders, idleFactories = {}, {}
+	local idleBuilders, idleFactories, pausedFactories = {}, {}, {}
 	local underConstruction = 0
 
 	for _, unitID in ipairs(Spring.GetTeamUnits(teamID)) do
@@ -446,7 +447,9 @@ function queries.get_summary(teamID)
 		elseif unitDefID then
 			local name = UnitDefs[unitDefID].name
 			ownUnits[name] = (ownUnits[name] or 0) + 1
-			if unitKinds.NeedsOrders(unitDefID) and isIdle(unitID, unitDefID) then
+			if getKind(unitDefID) == "factory" and waiting.IsWaiting(unitID) then
+				pausedFactories[#pausedFactories + 1] = unitID
+			elseif unitKinds.NeedsOrders(unitDefID) and isIdle(unitID, unitDefID) then
 				local idleUnits = getKind(unitDefID) == "factory" and idleFactories or idleBuilders
 				idleUnits[#idleUnits + 1] = unitID
 			end
@@ -483,6 +486,7 @@ function queries.get_summary(teamID)
 		under_construction = underConstruction,
 		idle_builders = idleBuilders,
 		idle_factories = idleFactories,
+		paused_factories = pausedFactories,
 		visible_enemies = visibleEnemies,
 		remembered_enemies = rememberedEnemies,
 		wind = round(windStrength),

@@ -175,3 +175,38 @@ def test_an_unfinished_building_needs_attention_and_a_dead_unit_does_not() -> No
     assert needs_attention(left)
     assert needs_attention(digest_order_results({"results": [{"ok": True, "units": 2, "kept_back": [1]}]}, orders))
     assert not needs_attention(digest_order_results({"results": [{"ok": True, "units": 1, "skipped": [2]}]}, orders))
+
+
+def test_sums_of_one_fight_add_up():
+    def fight(**fields):
+        return event("fight", frame=1, **fields)
+
+    merged = merge_events(
+        [
+            fight(since=3, metal_lost=50, metal_killed=0, lost={"armpw": 1}, unknown_attacker={"N plasma": 300}, advantage=2),
+            fight(since=1, metal_lost=9, metal_killed=5, x=9000),
+            fight(time=9, since=6, metal_lost=80, metal_killed=40, lost={"armpw": 1, "armck": 1}, killed={"corak": 1}, x=300),
+        ]
+    )
+    assert merged == [
+        {
+            "event": "fight",
+            "time": 9,
+            "since": 3,
+            "x": 300,
+            "z": 100,
+            "metal_lost": 130,
+            "metal_killed": 40,
+            "lost": {"armpw": 2, "armck": 1},
+            "killed": {"corak": 1},
+            "unknown_attacker": {"N plasma": 300},
+        },
+        {"event": "fight", "time": 5, "since": 1, "x": 9000, "z": 100, "metal_lost": 9, "metal_killed": 5},
+    ]
+
+
+def test_paused_factories_are_said_each_time():
+    paused = {"paused_factories": [7], "idle_factories": [8]}
+    assert read(paused, paused)["changes"] == {"paused_factories": [7]}
+    assert read({"paused_factories": []}, paused)["changes"] == {"paused_factories": []}
+    assert read({"paused_factories": []}, {"paused_factories": []})["changes"] == {}
