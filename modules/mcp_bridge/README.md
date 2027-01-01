@@ -257,6 +257,7 @@ the same area merge until they are sent, and `count` says how many there were.
 | `enemy_destroyed` | `unit_id`, `name`, `x`, `z`, `count`: only when the team could see it |
 | `resource_low` | `resource`: `metal` or `energy` has run out. `wanted_by`: `{name: amount per second}` of the up to 4 types that want most of it, by what is built or what runs |
 | `resource_full` | `resource`: storage is full and income is wasted |
+| `metal_piling_up` | `metal`, `lacks`: for 20 seconds the team has had 30 seconds of income unspent, at least 500 metal, or 70% of a storage that holds less, and it does not fall. `lacks` is `energy` when that has run out, or else `factory_orders` when a factory is idle, or else `build_power`. Again every 2 minutes while it stays so. Not in the first 2 minutes, nor for the player's own team |
 | `standing_order_fired` | `group`, `order` (its kind), `count`, `names`, `x`, `z`: units that a standing order set in motion, such as those that retreat or buildings to be replaced |
 | `standing_order_ended` | `group`, `order`, `reason` |
 | `group_empty` | `group`: its last unit is gone, and no factory feeds it. Its standing orders stay |
@@ -288,7 +289,7 @@ when no known enemy there can hurt them. When the time is over, the last `fight`
 The server shortens updates for the LLM: see its [README](../../server/README.md#updates).
 
 Defaults: `interval_seconds` 60, `min_gap_seconds` 20, `wake_on` `game_start`, `game_over`, `under_attack`, `commander_threatened`, `fell_back`,
-`heavy_losses`, `outmatched`, `unit_idle`, `army_idle`, `unit_destroyed`, `factory_blocked`, `standing_order_ended`, `group_empty`, and the script, missile and nuke events. An `under_attack` that hit only unarmed buildings and economy wakes from
+`heavy_losses`, `outmatched`, `unit_idle`, `army_idle`, `unit_destroyed`, `factory_blocked`, `metal_piling_up`, `standing_order_ended`, `group_empty`, and the script, missile and nuke events. An `under_attack` that hit only unarmed buildings and economy wakes from
 its third hit on.
 
 ## Methods

@@ -32,6 +32,7 @@ EventName = Literal[
     "enemy_destroyed",
     "resource_low",
     "resource_full",
+    "metal_piling_up",
     "standing_order_fired",
     "standing_order_ended",
     "group_empty",
@@ -660,7 +661,7 @@ class SetUpdates(Params):
         Field(
             description="Events that send an update at once; the others wait for the next one. Replaces the list, "
             "which starts as game_start, game_over, under_attack, commander_threatened, fell_back, heavy_losses, outmatched, unit_idle, army_idle, unit_destroyed, factory_blocked, "
-            "standing_order_ended, group_empty, and the script, missile and nuke events"
+            "metal_piling_up, standing_order_ended, group_empty, and the script, missile and nuke events"
         ),
     ] = None
 
@@ -734,6 +735,9 @@ class WaitForUpdate(Params):
     has where the shots of others came from, such as `{"NE plasma": 600}`: plasma from the north-east, and from at least 600
     elmos away, since you see no enemy nearer. Scout there, or answer with what has a longer range. A factory_blocked event means
     that `blocked_by`, a new unit, cannot leave the factory: move it, or reclaim the building in its way.
+    metal_piling_up means that much metal lies unspent, and what it `lacks`. For build_power, use idle builders, add construction
+    turrets by your factory, more constructors or another factory. For factory_orders, give your idle factories work. For
+    energy, build that first.
     missile_ready, missile_launched and missile_result are about your own nukes and other missiles. A result is `landed`,
     with what you saw it destroy, or `intercepted`: an anti-nuke covers that target, so do not just send another.
     enemy_nuke_launched does not say where the nuke goes.

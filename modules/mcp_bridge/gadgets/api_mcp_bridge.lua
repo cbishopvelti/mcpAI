@@ -155,6 +155,7 @@ local GameFacts = require("modules/mcp_bridge/game_facts")
 local Groups = require("modules/mcp_bridge/groups")
 local LossWatch = require("modules/mcp_bridge/loss_watch")
 local LostExtractors = require("modules/mcp_bridge/lost_extractors")
+local MetalPile = require("modules/mcp_bridge/metal_pile")
 local Opening = require("modules/mcp_bridge/opening")
 local Orders = require("modules/mcp_bridge/orders")
 local PlannedOpening = require("modules/mcp_bridge/planned_opening")
@@ -226,6 +227,7 @@ local EVENT_CALLINS = {
 ---@field sightMap McpSightMap
 ---@field groups McpGroups
 ---@field lostExtractors McpLostExtractors
+---@field metalPile McpMetalPile
 ---@field scripts McpScripts
 ---@field awaitsStart boolean
 ---@field plan McpPlannedStep[]? the opening that the game has yet to give
@@ -417,6 +419,7 @@ local function newView(seat)
 		sightMap = earlier.sightMap or SightMap.new(),
 		groups = groups,
 		lostExtractors = lostExtractors,
+		metalPile = MetalPile.new(),
 		scripts = scripts,
 		awaitsStart = frame <= 0,
 		wasIdle = {},
@@ -804,6 +807,22 @@ local function steerBuilders(view, frame)
 	end, frame)
 end
 
+---Tells of metal that nothing uses. A person who plays the team sees that for themselves.
+---@param view McpTeamView
+---@param frame integer
+local function recordMetalPile(view, frame)
+	local teamID = view.seat.teamID
+	local metal, storage, _, income = GameFacts.GetResource(teamID, "metal")
+	if metal and not isPlayersOwn(view) and view.metalPile:check(metal, storage, income, frame) then
+		local energy, energyStorage = GameFacts.GetResource(teamID, "energy")
+		view.updates:record({
+			event = "metal_piling_up",
+			metal = math.floor(metal),
+			lacks = MetalPile.GetLack(energy, energyStorage, Queries.get_summary(teamID, {}).idle_factories),
+		}, frame)
+	end
+end
+
 ---@param view McpTeamView
 ---@param frame integer
 local function recordNews(view, frame)
@@ -815,6 +834,7 @@ local function recordNews(view, frame)
 			end)
 		end
 	end
+	recordMetalPile(view, frame)
 	view.groups:tick()
 	view.pace:keep(view.groups:getMarches(), view.enemyGroups:getVisible(), frame)
 	recordNewlyIdle(view)

@@ -41,6 +41,7 @@ describe("MCP Bridge gadget", function()
 	local steered ---@type table<integer, integer> turns by team, and the units that were hit
 	local employed ---@type integer[] teams whose turrets were told to look for work
 	local madeRoom ---@type integer[]
+	local metalIncome ---@type number?
 	local isArmyNews ---@type boolean?
 	local hits ---@type integer[][] own units and who hit them
 	local registered ---@type integer? which commands UnitCommand hears of
@@ -51,6 +52,7 @@ describe("MCP Bridge gadget", function()
 		library, records, runningShown, stops = {}, {}, {}, {}
 		losses, lostUnitIDs, importedArmies, forgotten = {}, {}, nil, {}
 		threats, employed, madeRoom, hits, counted, steered = {}, {}, {}, {}, {}, {}
+		metalIncome = nil
 		env = SpecEnv.new({
 			gadget = gadget,
 			gadgetHandler = {
@@ -153,7 +155,7 @@ describe("MCP Bridge gadget", function()
 			includes = {
 				["modules/mcp_bridge/queries.lua"] = {
 					get_summary = function(teamID)
-						return { team_id = teamID, readAs = readAs, idle_builders = { 11 } }
+						return { team_id = teamID, readAs = readAs, idle_builders = { 11 }, idle_factories = {} }
 					end,
 					fail = function()
 						return nil, "Not visible"
@@ -169,7 +171,11 @@ describe("MCP Bridge gadget", function()
 					ReadAttacker = function(_, attackerID, _, attackerTeam)
 						return attackerID, attackerTeam
 					end,
-					GetResource = function() end,
+					GetResource = function(teamID)
+						if metalIncome and teamID ~= HUMAN_TEAM then
+							return 800, 1000, 0, metalIncome
+						end
+					end,
 				},
 				["modules/mcp_bridge/demand.lua"] = {
 					Describe = function()
@@ -502,6 +508,7 @@ describe("MCP Bridge gadget", function()
 				team_id = BLUE,
 				readAs = BLUE,
 				idle_builders = { 11 },
+				idle_factories = {},
 				enemy_groups = { { metal = BLUE } },
 				remembered_armies = {},
 				lost_extractors = {},
@@ -636,6 +643,14 @@ describe("MCP Bridge gadget", function()
 			gadget:GameFrame(frame - 30)
 			idle[12] = nil
 			assert.same({}, eventsByClient()[51])
+		end)
+
+		it("tells a client of metal that piles up", function()
+			start(false)
+			gadget:Update()
+			metalIncome = 10
+			frame = 3600
+			assert.is_true(table.contains(eventsByClient()[51], "metal_piling_up"))
 		end)
 
 		it("tells a client at once that its commander is in danger", function()
