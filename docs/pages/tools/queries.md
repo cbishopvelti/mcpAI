@@ -18,6 +18,7 @@ None of these tools changes anything in the match.
       "under_construction": 1,
       "idle_builders": [1680, 13475],
       "idle_factories": [],
+      "paused_factories": [],
       "visible_enemies": { "corgator": 1 },
       "remembered_enemies": { "corhllt": 1, "corwin": 5 },
       "enemy_groups": [

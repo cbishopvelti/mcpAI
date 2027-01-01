@@ -100,6 +100,7 @@ orders are yours to give.
         "under_construction": 0,
         "idle_builders": [1680],
         "idle_factories": [],
+        "paused_factories": [],
         "visible_enemies": [],
         "remembered_enemies": []
       },
@@ -152,19 +153,21 @@ in place of the single `unit_id` and `name`, and `under_attack` has `hits` in pl
 {{ table modules/mcp_bridge/README.md # Updates, widget to server # `event` }}
 
 `attackers` lists the enemies that did it, as far as the team can tell. `unknown_attacker` tells of others
-that are out of sight: `{"NE": 600}` means that shots came from the north-east, from at least 600 elmos away. That is how far the
+that are out of sight: `{"NE plasma": 600}` means that plasma shots came from the north-east, from at least 600 elmos away. That is how far the
 team sees that way, so it is no more than a player could tell.
 
 By default these send an update at once: `game_start`, `game_over`, `under_attack`, `commander_threatened`, `fell_back`, `heavy_losses`, `outmatched`, `unit_idle`, `army_idle`, `unit_destroyed`,
-`factory_blocked`, `standing_order_ended`, `group_empty`, and all about scripts, missiles and nukes. Unarmed buildings have to
+`factory_blocked`, `metal_piling_up`, `standing_order_ended`, `group_empty`, and all about scripts, missiles and nukes. Unarmed buildings have to
 be hit three times. The others wait for the next update. Two updates are at least 20 seconds apart, except for the start of the
 match, a new fight, a threatened commander, a new factory with nothing to make, and news of nukes. The hits that follow in the same fight, within 700 elmos, wait for the 20 seconds.
 
 The AI does not have to ask to hear of attacks: the result of any other tool ends with `attacks`, the `under_attack`,
+`fight`,
 `commander_threatened` and `unit_destroyed` events that it has not read yet.
 
 When a fight decides much, the AI can steer it closely: with `micro_seconds` in [`set_updates`](#set_updates), updates come 1 second after an
-event and every 5 seconds without one, until that time is over. This costs more tokens, so it is meant for the moments that matter.
+event and every 5 seconds without one, until that time is over. The first hits of a new fight still come at once. After them, all of a
+fight comes as one `fight` event every 5 seconds: what it cost each side, and who has the advantage now. This costs more tokens, so it is meant for the moments that matter.
 
 ??? example "Enemies on their way to the commander"
 
@@ -178,6 +181,17 @@ event and every 5 seconds without one, until that time is over. This costs more 
     ```
 
 {{ section modules/mcp_bridge/README.md # Commanders under threat }}
+
+??? example "A fight that the AI steers"
+
+    ```json
+    {
+      "event": "fight", "time": 611, "since": 606, "x": 4120, "z": 2980,
+      "metal_lost": 330, "metal_killed": 710,
+      "lost": { "armstump": 1, "armpw": 2 }, "killed": { "corraid": 3 },
+      "advantage": 1.42, "enemies": { "corraid": 5, "corllt": 1 }
+    }
+    ```
 
 ??? example "An attack on an extractor"
 

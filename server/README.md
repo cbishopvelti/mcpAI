@@ -163,7 +163,8 @@ Later ones have `changes`: what differs from the update before, with the new cou
 `time`, `metal` and `energy` always come; an unchanged `storage`, and an `expense` equal to `pull`, are left out.
 Events of one type within 1000 elmos become one, with `units` in place of the single names and IDs: counts for
 `unit_destroyed`, `enemy_spotted` and `enemy_destroyed`, unit IDs for `unit_finished` and `unit_idle`, and names plus
-`hits` for `under_attack`.
+`hits` for `under_attack`. `fight` events of one fight are added up, with the latest `advantage`.
+`paused_factories` come with each update as long as there are any, so that the LLM does not forget them.
 
 | Mode | How the LLM gets updates | Works in |
 | --- | --- | --- |

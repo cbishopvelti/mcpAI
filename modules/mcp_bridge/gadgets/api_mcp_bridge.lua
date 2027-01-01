@@ -20,20 +20,10 @@ local Pace = require("modules/mcp_bridge/pace")
 local Teams = require("modules/mcp_bridge/teams")
 local Turrets = require("modules/mcp_bridge/turrets")
 local Unfinished = require("modules/mcp_bridge/unfinished")
+local Waiting = require("modules/mcp_bridge/waiting")
 local isStateCommand = require("common/stateCommandIDs")
 
 if gadgetHandler:IsSyncedCode() then
-	---@param unitID UnitID
-	---@return boolean
-	local function isWaiting(unitID)
-		-- a factory keeps its wait in its build queue, and any other unit gives nil for that
-		local queue = Spring.GetFactoryCommands(unitID, 1)
-		if queue then
-			return queue[1] ~= nil and queue[1].id == CMD.WAIT
-		end
-		return Spring.GetUnitCurrentCommand(unitID) == CMD.WAIT
-	end
-
 	---Has the units finish the buildings they are at, and then carry out the order. The rest of their queue goes.
 	---@param unitIDs UnitID[]
 	---@param order McpOrder
@@ -84,7 +74,9 @@ if gadgetHandler:IsSyncedCode() then
 					if Spring.GetUnitTeam(unitID) == order.teamID and order.params[1] then
 						GG.McpSetStockpileTarget(unitID, order.params[1])
 					end
-				elseif Spring.GetUnitTeam(unitID) == order.teamID and (wait == nil or isWaiting(unitID) ~= wait) then
+				elseif
+					Spring.GetUnitTeam(unitID) == order.teamID and (wait == nil or Waiting.IsWaiting(unitID) ~= wait)
+				then
 					unitIDs[#unitIDs + 1] = unitID
 				end
 			end
@@ -163,6 +155,7 @@ local GameFacts = require("modules/mcp_bridge/game_facts")
 local Groups = require("modules/mcp_bridge/groups")
 local LossWatch = require("modules/mcp_bridge/loss_watch")
 local LostExtractors = require("modules/mcp_bridge/lost_extractors")
+local MetalPile = require("modules/mcp_bridge/metal_pile")
 local Opening = require("modules/mcp_bridge/opening")
 local Orders = require("modules/mcp_bridge/orders")
 local PlannedOpening = require("modules/mcp_bridge/planned_opening")
@@ -234,6 +227,7 @@ local EVENT_CALLINS = {
 ---@field sightMap McpSightMap
 ---@field groups McpGroups
 ---@field lostExtractors McpLostExtractors
+---@field metalPile McpMetalPile
 ---@field scripts McpScripts
 ---@field awaitsStart boolean
 ---@field plan McpPlannedStep[]? the opening that the game has yet to give
@@ -385,6 +379,9 @@ local function newView(seat)
 			end
 			return opening
 		end,
+		assessFight = function(x, z)
+			return Strength.Assess(teamID, Strength.GetArmy(teamID), x, z, enemyGroups)
+		end,
 		send = function(message)
 			Script.LuaUI.McpDeliver(seat.clientID, message, seat.seatID)
 		end,
@@ -423,6 +420,7 @@ local function newView(seat)
 		sightMap = earlier.sightMap or SightMap.new(),
 		groups = groups,
 		lostExtractors = lostExtractors,
+		metalPile = MetalPile.new(),
 		scripts = scripts,
 		awaitsStart = frame <= 0,
 		wasIdle = {},
@@ -641,7 +639,8 @@ end
 ---@param name string
 ---@param unitID UnitID
 ---@param attacker table? what the event says of who did it
-local function recordUnit(view, name, unitID, attacker)
+---@param metal number? what was lost with it
+local function recordUnit(view, name, unitID, attacker, metal)
 	local unitDefID = Spring.GetUnitDefID(unitID)
 	local x, _, z = Spring.GetUnitPosition(unitID)
 	if unitDefID and x then
@@ -657,13 +656,14 @@ local function recordUnit(view, name, unitID, attacker)
 		view.updates:record(
 			event,
 			Spring.GetGameFrame(),
-			name == "under_attack" and MINOR_KINDS[UnitKinds.GetKind(unitDefID)]
+			name == "under_attack" and MINOR_KINDS[UnitKinds.GetKind(unitDefID)],
+			metal
 		)
 	end
 end
 
-local function recordUnitAs(view, name, unitID)
-	CallAsTeam(view.access, recordUnit, view, name, unitID)
+local function recordUnitAs(view, name, unitID, metal)
+	CallAsTeam(view.access, recordUnit, view, name, unitID, nil, metal)
 end
 
 ---What the team knows of an enemy that hits it: it sees the enemy, has it on radar, or remembers the building. Of any other,
@@ -672,8 +672,9 @@ end
 ---@param unitID UnitID
 ---@param attackerID UnitID
 ---@param sector integer?
+---@param weaponDefID WeaponDefID?
 ---@return table attacker without a `unit_id` for one that the team does not know
-local function describeAttacker(view, unitID, attackerID, sector)
+local function describeAttacker(view, unitID, attackerID, sector, weaponDefID)
 	local unitDefID = Spring.GetUnitDefID(attackerID)
 	local x, _, z = Spring.GetUnitPosition(attackerID)
 	if not unitDefID or not x then
@@ -681,7 +682,7 @@ local function describeAttacker(view, unitID, attackerID, sector)
 		if memory then
 			unitDefID, x, z = memory.defID, memory.x, memory.z
 		elseif not x then
-			return sector and UnseenAttackers.Describe(unitID, sector, view.allyTeamID) or {}
+			return sector and UnseenAttackers.Describe(unitID, sector, view.allyTeamID, weaponDefID) or {}
 		end
 	end
 	local attackerName = unitDefID and UnitDefs[unitDefID].name or UNKNOWN_UNIT
@@ -693,8 +694,11 @@ end
 ---@param unitID UnitID
 ---@param attackerID UnitID?
 ---@param sector integer? where from, for an attacker that the team does not know
-local function recordHit(view, name, unitID, attackerID, sector)
-	recordUnit(view, name, unitID, attackerID and describeAttacker(view, unitID, attackerID, sector))
+---@param weaponDefID WeaponDefID?
+---@param metal number?
+local function recordHit(view, name, unitID, attackerID, sector, weaponDefID, metal)
+	local attacker = attackerID and describeAttacker(view, unitID, attackerID, sector, weaponDefID)
+	recordUnit(view, name, unitID, attacker, metal)
 end
 
 -- The engine leaves out many idle units, such as finished factories and new builders.
@@ -804,6 +808,22 @@ local function steerBuilders(view, frame)
 	end, frame)
 end
 
+---Tells of metal that nothing uses. A person who plays the team sees that for themselves.
+---@param view McpTeamView
+---@param frame integer
+local function recordMetalPile(view, frame)
+	local teamID = view.seat.teamID
+	local metal, storage, _, income = GameFacts.GetResource(teamID, "metal")
+	if metal and not isPlayersOwn(view) and view.metalPile:check(metal, storage, income, frame) then
+		local energy, energyStorage = GameFacts.GetResource(teamID, "energy")
+		view.updates:record({
+			event = "metal_piling_up",
+			metal = math.floor(metal),
+			lacks = MetalPile.GetLack(energy, energyStorage, Queries.get_summary(teamID, {}).idle_factories),
+		}, frame)
+	end
+end
+
 ---@param view McpTeamView
 ---@param frame integer
 local function recordNews(view, frame)
@@ -815,6 +835,7 @@ local function recordNews(view, frame)
 			end)
 		end
 	end
+	recordMetalPile(view, frame)
 	view.groups:tick()
 	view.pace:keep(view.groups:getMarches(), view.enemyGroups:getVisible(), frame)
 	recordNewlyIdle(view)
@@ -879,13 +900,15 @@ end
 ---@param unitID UnitID
 ---@param attackerID UnitID?
 ---@param attackerTeam TeamID?
-local function recordHitAs(view, name, unitID, attackerID, attackerTeam)
+---@param weaponDefID WeaponDefID?
+---@param metal number? what was lost with the unit
+local function recordHitAs(view, name, unitID, attackerID, attackerTeam, weaponDefID, metal)
 	local isByEnemy = attackerID and attackerTeam and isEnemy(view, attackerTeam)
 	if isByEnemy then
 		local sector = UnseenAttackers.GetSector(unitID, attackerID --[[@as UnitID]])
-		CallAsTeam(view.access, recordHit, view, name, unitID, attackerID, sector)
+		CallAsTeam(view.access, recordHit, view, name, unitID, attackerID, sector, weaponDefID, metal)
 	else
-		CallAsTeam(view.access, recordHit, view, name, unitID)
+		CallAsTeam(view.access, recordHit, view, name, unitID, nil, nil, nil, metal)
 	end
 end
 
@@ -1182,15 +1205,18 @@ function gadget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, _, attack
 		view.scripts:onLoss(unitID, UnitDefs[unitDefID].metalCost or 0)
 		CallAsTeam(view.access, view.groups.onDestroyed, view.groups, unitID, not isByEnemy and weaponDefID or nil)
 	end
+	local isUnfinished, progress = Spring.GetUnitIsBeingBuilt(unitID)
+	local metal = (UnitDefs[unitDefID].metalCost or 0) * (isUnfinished and progress or 1)
 	for teamID, view in pairs(views) do
 		if teamID == unitTeam then
 			if not PLANNED_DEATHS[weaponDefID] or (attackerTeam and isEnemy(view, attackerTeam)) then
 				view.lossWatch:onDestroyed(unitID)
-				recordHitAs(view, "unit_destroyed", unitID, attackerID, attackerTeam)
+				recordHitAs(view, "unit_destroyed", unitID, attackerID, attackerTeam, weaponDefID, metal)
 				view.lostExtractors:onLoss(unitID, unitDefID)
 			end
 		elseif isEnemy(view, unitTeam) and Spring.IsUnitInLos(unitID, view.allyTeamID) then
-			recordUnitAs(view, "enemy_destroyed", unitID)
+			local isKill = not PLANNED_DEATHS[weaponDefID] or (attackerTeam and not isEnemy(view, attackerTeam))
+			recordUnitAs(view, "enemy_destroyed", unitID, isKill and metal or nil)
 			if attackerID and attackerTeam == teamID then
 				view.scripts:onKill(attackerID, UnitDefs[unitDefID].metalCost or 0)
 			end
@@ -1203,7 +1229,7 @@ function gadget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, _, attack
 	end
 end
 
-function gadget:UnitDamaged(unitID, unitDefID, unitTeam, damage, isParalyzer, _, ...)
+function gadget:UnitDamaged(unitID, unitDefID, unitTeam, damage, isParalyzer, weaponDefID, ...)
 	local attackerID, attackerTeam = GameFacts.ReadAttacker(...)
 	if not isParalyzer and attackerTeam and attackerTeam ~= unitTeam then
 		for _, teamID in ipairs({ unitTeam, attackerTeam }) do
@@ -1213,7 +1239,7 @@ function gadget:UnitDamaged(unitID, unitDefID, unitTeam, damage, isParalyzer, _,
 		end
 	end
 	if views[unitTeam] then
-		recordHitAs(views[unitTeam], "under_attack", unitID, attackerID, attackerTeam)
+		recordHitAs(views[unitTeam], "under_attack", unitID, attackerID, attackerTeam, weaponDefID)
 		if attackerTeam and isEnemy(views[unitTeam], attackerTeam) then
 			local view = views[unitTeam]
 			CallAsTeam(view.access, view.groups.onHit, view.groups, unitID, attackerID)
