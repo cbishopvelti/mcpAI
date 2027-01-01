@@ -77,6 +77,10 @@ With `commit: true` in the order, units do not fall back, and no standing order 
 
 {{ section modules/mcp_bridge/README.md # Arriving together }}
 
+## Targets out of sight
+
+{{ section modules/mcp_bridge/README.md # Targets out of sight }}
+
 ## `plan_opening`
 
 {{ tool plan_opening }}

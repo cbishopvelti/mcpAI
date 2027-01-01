@@ -299,6 +299,9 @@ describe("MCP bridge groups", function()
 			record = function(event)
 				events[#events + 1] = event
 			end,
+			enemies = {
+				getLast = function() end,
+			},
 			findFront = function()
 				if front then
 					return front.x, front.z
@@ -319,6 +322,17 @@ describe("MCP bridge groups", function()
 			addUnit(12, TANK, 100, 100)
 			addUnit(21, TANK, 100, 100, ENEMY_TEAM)
 			addUnit(31, FACTORY, 200, 200)
+		end)
+
+		it("tells how far a group is strung out", function()
+			for i = 1, 5 do
+				addUnit(40 + i, TANK, 1000 + (i == 5 and 1000 or 0), 500)
+			end
+			set({ group = "column", add = { 41, 42, 43, 44, 45 } })
+			local column = groups:list({ group = "column" }).groups[1]
+			assert.same({ 1200, 200, 800 }, { column.x, column.spread, column.farthest })
+			set({ group = "column", remove = { 42, 43, 44, 45 } })
+			assert.is_nil(groups:list({ group = "column" }).groups[1].spread)
 		end)
 
 		it("holds a unit in one group at most, and tells which IDs it skipped", function()
