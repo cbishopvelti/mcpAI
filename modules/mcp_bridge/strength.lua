@@ -93,15 +93,6 @@ local function getArmy(teamID)
 end
 
 ---@param teamID TeamID
----@return UnitID[]
-local function getArmy(teamID)
-	return table.filterArray(Spring.GetTeamUnits(teamID), function(unitID)
-		local unitDefID = Spring.GetUnitDefID(unitID)
-		return unitKinds.GetKind(unitDefID) == "combat" and UnitDefs[unitDefID].speed > 0
-	end)
-end
-
----@param teamID TeamID
 ---@param params table
 ---@param groups McpGroups
 ---@return UnitID[]? unitIDs
