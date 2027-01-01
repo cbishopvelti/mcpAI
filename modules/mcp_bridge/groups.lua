@@ -3,6 +3,7 @@
 
 local Defend = require("modules/mcp_bridge/standing_orders/defend")
 local EnemyMemory = require("modules/mcp_bridge/enemy_memory")
+local Errands = require("modules/mcp_bridge/errands")
 local OrderMessage = require("modules/mcp_bridge/order_message")
 local OrderNames = require("modules/mcp_bridge/order_names")
 local StandingOrders = require("modules/mcp_bridge/standing_orders")
@@ -46,6 +47,7 @@ local KINDS, SEQUENCE = StandingOrders.KINDS, StandingOrders.SEQUENCE
 ---@field private groups table<string, McpGroup>
 ---@field private calls table<UnitID, McpCallForHelp> since the last turn, by the builder that was hit or the enemy that hit from afar
 ---@field private groupByUnitID table<UnitID, McpGroup> a unit is in one group at most
+---@field private errands McpErrands of all units of the team, also of those in no group
 local Groups = {}
 Groups.__index = Groups
 
@@ -58,19 +60,23 @@ end
 ---@param teamID TeamID
 ---@return McpGroups
 function Groups.new(teamID)
-	return setmetatable({ teamID = teamID, groups = {}, groupByUnitID = {}, calls = {} }, Groups)
+	return setmetatable(
+		{ teamID = teamID, groups = {}, groupByUnitID = {}, calls = {}, errands = Errands.new() },
+		Groups
+	)
 end
 
 ---For a saved game.
 ---@return table state shares its tables with these groups
 function Groups:export()
-	return { groups = self.groups, groupByUnitID = self.groupByUnitID }
+	return { groups = self.groups, groupByUnitID = self.groupByUnitID, errands = self.errands:export() }
 end
 
 ---Takes the place of all groups. Which of them have a script is for the scripts to say.
 ---@param state table from export
 function Groups:import(state)
 	self.groups, self.groupByUnitID = state.groups, state.groupByUnitID
+	self.errands:import(state.errands)
 	for _, group in pairs(self.groups) do
 		group.isScripted = nil
 	end
@@ -144,6 +150,24 @@ function Groups:getTroops(group)
 		isIdle = self.callbacks.isIdle,
 		findFront = self.callbacks.findFront,
 		assess = self.callbacks.assess,
+		isCommitted = function(unitID)
+			return self.errands:isCommitted(unitID)
+		end,
+		send = function(unitIDs, commandID, params, isTogether, isCommitted)
+			Spring.SendLuaRulesMsg(OrderMessage.Encode({
+				teamID = self.teamID,
+				unitIDs = unitIDs,
+				commandID = commandID,
+				params = params,
+				options = {},
+			}))
+			self:onOrder(unitIDs, {
+				commandID = commandID,
+				params = params,
+				isTogether = isTogether,
+				isCommitted = isCommitted,
+			})
+		end,
 		tell = function(event)
 			event.group = group.name
 			self.callbacks.record(event)
@@ -401,6 +425,31 @@ local function hasUseFor(group, member)
 		end)
 end
 
+---To be called for each order that units get, so that they go together or go through with it when that was wanted.
+---@param unitIDs UnitID[]
+---@param order { commandID: integer?, params: number[]?, isQueued: boolean?, isTogether: boolean?, isCommitted: boolean? }
+function Groups:onOrder(unitIDs, order)
+	self.errands:add(unitIDs, order, (Spring.GetGameFrame()))
+end
+
+---To be called once a second.
+---@return { errand: McpErrand, unitIDs: UnitID[] }[] marches of the units that go somewhere together
+function Groups:getMarches()
+	return self.errands:refresh(function(unitID)
+		return self:isOwnUnit(unitID)
+	end, (Spring.GetGameFrame()))
+end
+
+---Whether the unit fights on where it is, or goes on to where it was sent, also when it only loses.
+---@param unitID UnitID
+---@return boolean
+function Groups:standsFast(unitID)
+	local group = self.groupByUnitID[unitID]
+	local defend = group and group.orders.defend
+	return self.errands:isCommitted(unitID)
+		or defend ~= nil and defend.isStrict == true and Defend.isStandingBy(group.members[unitID])
+end
+
 ---An order from the client or a person goes before what the group does by itself, until the unit has carried it out.
 ---@param unitIDs UnitID[]
 ---@param isByPerson boolean
@@ -425,14 +474,6 @@ function Groups:onDirectOrder(unitIDs, isByPerson)
 		end
 	end
 	return table.sortedKeys(interrupted)
-end
-
----Whether a script commands the unit.
----@param unitID UnitID
----@return boolean
-function Groups:isScripted(unitID)
-	local group = self.groupByUnitID[unitID]
-	return group ~= nil and group.isScripted == true
 end
 
 ---@param unitID UnitID
@@ -485,7 +526,9 @@ function Groups:getOrderable(name, withWithdrawing)
 	end
 	if not unitIDs[1] then
 		if isWithdrawing then
-			return nil, name .. " withdraws from stronger enemies. To send it anyway, give unit_ids, or cancel withdraw"
+			return nil,
+				name
+					.. " withdraws from stronger enemies. To send it anyway, give commit or unit_ids, or cancel withdraw"
 		end
 		return nil,
 			retreating > 0 and string.format("All %d units of %s are retreating", retreating, name) or string.format(

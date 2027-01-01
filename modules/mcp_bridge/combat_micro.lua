@@ -384,11 +384,12 @@ end
 ---To be called every frame, as the team. For unsynced code. Each unit has its turn every PERIOD frames, so that a large army
 ---does not hold up the game.
 ---@param isLeftAlone fun(unitID: UnitID): boolean
+---@param standsFast fun(unitID: UnitID): boolean whether the unit is to fight on, also when it only loses
 ---@param frame integer
-function CombatMicro:steer(isLeftAlone, frame)
+function CombatMicro:steer(isLeftAlone, standsFast, frame)
 	if frame % PERIOD == 0 then
 		self:forgetGone()
-		self:giveUpChases(frame)
+		self:giveUpChases(standsFast, frame)
 	end
 	local turn = table.filterArray(Spring.GetTeamUnitsByDefs(self.teamID, fighterDefIDs), function(unitID)
 		return unitID % PERIOD == frame % PERIOD
@@ -473,8 +474,9 @@ end
 ---Has units fall back that lose to enemies which outrange them and don't let them come closer. Their `fight` ends, so that
 ---the client can think of something else.
 ---@private
+---@param standsFast fun(unitID: UnitID): boolean
 ---@param frame integer
-function CombatMicro:giveUpChases(frame)
+function CombatMicro:giveUpChases(standsFast, frame)
 	for _, unitID in ipairs(table.sortedKeys(self.fighters)) do
 		local fighter = self.fighters[unitID]
 		local outranger = fighter and fighter.outranger -- nil for one that has just been sent away
@@ -489,12 +491,14 @@ function CombatMicro:giveUpChases(frame)
 					math.distance2dSquared(fighter.x, fighter.z, other.x, other.z)
 					<= TOGETHER_RADIUS * TOGETHER_RADIUS
 				then
-					unitIDs[#unitIDs + 1] = otherID
+					if not standsFast(otherID) then
+						unitIDs[#unitIDs + 1] = otherID
+					end
 					lost, destroyed = lost + other.lost, destroyed + other.destroyed
 					metal = metal + getType(Spring.GetUnitDefID(otherID)).metal
 				end
 			end
-			if lost > WORST_TRADE * destroyed and lost > LEAST_LOSS * metal then
+			if unitIDs[1] and lost > WORST_TRADE * destroyed and lost > LEAST_LOSS * metal then
 				table.sort(unitIDs)
 				self:sendAway(unitIDs, fighter, outranger, frame)
 			end

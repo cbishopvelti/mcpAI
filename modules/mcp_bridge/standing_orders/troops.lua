@@ -6,6 +6,7 @@ local GAME_SPEED = Game.gameSpeed
 local RESEND_FRAMES = 10 * GAME_SPEED
 -- Units take room, so a larger crowd counts as arrived further out.
 local CROWD_RADIUS, CROWD_RADIUS_PER_ROOT = 200, 40 -- elmos
+local WAY_IN = 0.8 -- of an area's radius, so that a unit that left does not go all the way to the middle
 
 ---@class McpUnitType
 ---@field name string
@@ -36,6 +37,7 @@ local CROWD_RADIUS, CROWD_RADIUS_PER_ROOT = 200, 40 -- elmos
 ---@field sentFrame integer? when it was last sent to where it waits
 ---@field turnedBackFrame integer? when it was last sent back into the area that it is to stay within
 ---@field quietUntil integer? frame until which that is not told again
+---@field isInArea boolean? whether it has got to the area that it is to defend
 
 ---@class McpTroops what the standing orders need of a group and its team
 ---@field teamID TeamID
@@ -44,7 +46,9 @@ local CROWD_RADIUS, CROWD_RADIUS_PER_ROOT = 200, 40 -- elmos
 ---@field orders table<string, table> the group's standing orders by kind
 ---@field isTaken table<UnitID, true> builders that have got work in this turn
 ---@field command fun(unitIDs: UnitID[], commandID: integer, params: number[], isQueued: boolean?)
+---@field send fun(unitIDs: UnitID[], commandID: integer, params: number[], isTogether: boolean?, isCommitted: boolean?)
 ---@field isIdle fun(unitID: UnitID): boolean
+---@field isCommitted fun(unitID: UnitID): boolean whether it carries out an order that nothing is to call it off from
 ---@field report fun(kind: string, unitName: string, x: number, z: number) that the standing order did something
 ---@field finish fun(kind: string, reason: string)
 ---@field tell fun(event: table) an event about the group
@@ -237,19 +241,35 @@ function Troops.NeedsSending(troops, member, radius, x, z)
 		and Troops.GetDistance(member.unitID, x, z) > radius
 end
 
+---Moves a member that has left an area to just inside it.
+---@param troops McpTroops
+---@param member McpGroupMember
+---@param area { x: number, z: number, radius: number }
+function Troops.TurnBack(troops, member, area)
+	local x, _, z = Spring.GetUnitPosition(member.unitID)
+	local scale = area.radius * WAY_IN / Troops.GetDistance(member.unitID, area.x, area.z)
+	if member.turnedBackFrame and troops.isIdle(member.unitID) then
+		scale = 0 -- it did not get to the nearest place, which may be a cliff
+	end
+	member.turnedBackFrame = troops.frame
+	Troops.Send(troops, { member }, CMD.MOVE, area.x + (x - area.x) * scale, area.z + (z - area.z) * scale)
+end
+
 ---@param troops McpTroops
 ---@param members McpGroupMember[]
 ---@param commandID integer
 ---@param x number
 ---@param z number
-function Troops.Send(troops, members, commandID, x, z)
+---@param isTogether boolean? they go at the pace of the slowest
+---@param isCommitted boolean? nothing calls them off
+function Troops.Send(troops, members, commandID, x, z, isTogether, isCommitted)
 	if members[1] then
 		local unitIDs = {}
 		for i, member in ipairs(members) do
 			member.sentFrame, member.heldBy = troops.frame, nil
 			unitIDs[i] = member.unitID
 		end
-		troops.command(unitIDs, commandID, Troops.ToPosition(x, z))
+		troops.send(unitIDs, commandID, Troops.ToPosition(x, z), isTogether, isCommitted)
 	end
 end
 

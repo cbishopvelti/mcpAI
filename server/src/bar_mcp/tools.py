@@ -138,9 +138,10 @@ class CompareStrength(Params):
 
     `advantage` compares health, firepower and range: above 1.5 you should win, the higher the fewer you lose; from 0.7 to
     1.5 it can go either way; below, stay away or bring more. It is left out when nothing there can hurt you. The enemy
-    side has the buildings you remember, armies seen there in the last 2 minutes, and all whose guns reach the place. When
-    `in_sight` is false, there may be troops that you do not see, so scout first. A `warning` says when `advantage` is
-    little more than a guess, such as with many dots on radar. `range` is the longest on each side.
+    side has the buildings you remember, armies seen there in the last 2 minutes, and all whose guns reach the place.
+    `scouted` is the share of the place that you have had in sight or on radar lately. While it is low, `advantage` allows for an
+    army as large as yours that stands there unseen, and `at_best` counts only what you know of: the truth lies between, so scout
+    until the two are close. A `warning` says so, and when many are only dots on radar. `range` is the longest on each side.
     """
 
     x: X
@@ -273,6 +274,8 @@ class Order(Params):
     facing: Facing | None = None
     count: Annotated[int | None, Field(ge=0, le=100, description="For produce, or for build up to 20: default 1. For stockpile, required")] = None
     first: Annotated[bool | None, Field(description="For produce: ahead of the rest of the queue")] = None
+    together: Annotated[bool | None, Field(description="For move and fight: at the pace of the slowest")] = None
+    commit: Annotated[bool | None, Field(description="For move, fight and attack: nothing calls them off")] = None
     then_produce: Annotated[
         list[Production] | None,
         Field(min_length=1, max_length=20, description="For build of a factory: what it makes as soon as it is finished"),
@@ -293,6 +296,8 @@ class GiveOrders(ActingParams):
     - move, fight, patrol: `x`, `z`. `fight` moves and attacks what it meets on the way. In a `fight` the game steers your units:
       they keep their distance from enemies of shorter range, shoot at the same target, and pull back when badly hurt.
       So use it for battles. `move` and `attack` do none of that.
+      `together: true` has them arrive at the same time: all go as fast as the slowest, until one has an enemy in reach. Use it
+      whenever fast and slow units attack together.
     - attack, dgun: `target_id`, or `x`, `z`
     - guard, load, capture: `target_id`. Construction turrets need no guard: they help build and repair what is in reach.
     - repair: `target_id`, or `x`, `z`, `radius`
@@ -327,6 +332,9 @@ class GiveOrders(ActingParams):
 
     `abandoned` lists half-built buildings that nobody builds any more because of the order, and that will decay. Unless
     you meant that, have a builder `repair` its `unit_id`. `finish_first: true` avoids it.
+
+    `commit: true`, for a move, fight or attack, means that they go through with it: they do not fall back from enemies that outrange
+    them, nor do withdraw, retreat and avoid_guns call them off. Give it when the attack is worth losing them.
 
     `kept_back` lists the units that turn back before they get there, because their group has `stay_within`. Cancel that
     or `remove` them if you mean it.
@@ -400,6 +408,10 @@ class AttackWhenGathered(Params):
         bool | None,
         Field(description="true: units that join later gather for the next attack. Default: one attack by all"),
     ] = None
+    together: Annotated[
+        bool | None, Field(description="Default true: they go at the pace of the slowest. false: each at its own")
+    ] = None
+    commit: Annotated[bool | None, Field(description="true: once they attack, nothing calls them off")] = None
 
 
 class Defend(Params):
@@ -411,6 +423,10 @@ class Defend(Params):
     help_radius: Annotated[
         float | None,
         Field(gt=0, description="Also go to builders of yours that are attacked this near. The nearest group goes"),
+    ] = None
+    strict: Annotated[
+        bool | None,
+        Field(description="true: never leave `radius`, neither to chase nor to stop artillery. Not with help_radius"),
     ] = None
 
 
@@ -499,7 +515,7 @@ class SetGroup(ActingParams):
     - retreat: choose a place with construction turrets or builders, because units repair themselves slowly.
     - withdraw: give it to every army, because one that meets a stronger enemy is dead before you can answer. It goes
       before your direct orders, but not the player's. While the group withdraws, orders to the `group` leave its units out. To
-      send them anyway, give `unit_ids`, or cancel it. attack_when_gathered and defend hold back until `advantage` is a quarter above `below`.
+      send them anyway, give `commit: true` or `unit_ids`, or cancel it. attack_when_gathered and defend hold back until `advantage` is a quarter above `below`.
     - attack_when_gathered: with `join_from` and `repeat`, a factory sends one wave after another.
     - avoid_guns: a `fight` or `attack` that leads to a place within the gun's reach is an assault, and goes ahead.
     - stay_within: goes before your own orders, but not the player's. Units still build and shoot across the edge.
