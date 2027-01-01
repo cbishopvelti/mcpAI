@@ -9,7 +9,6 @@ local WARNING_SECONDS = 15 -- that an enemy needs to have the commander in range
 local MAX_REACH = 3000 -- elmos
 local TRAIL = 500 -- elmos; those this close behind belong to the threat, but do not make it one
 local UNKNOWN_REACH, UNKNOWN_METAL = 1000, 100 -- what a moving dot on radar counts as
-local THREAT_METAL = 400 -- for a commander in full health; a damaged one needs less
 local GUARD_RADIUS = 800 -- elmos
 local LOW_HEALTH = 0.5
 local WORSE_FACTOR = 2 -- a threat that has grown this much is news again
@@ -39,7 +38,9 @@ end
 ---@class McpCommanderWatch
 ---@field private teamID TeamID
 ---@field private commanders table<UnitID, McpWatchedCommander>
-local CommanderWatch = {}
+local CommanderWatch = {
+	THREAT_METAL = 400, -- for a commander in full health; a damaged one needs less
+}
 CommanderWatch.__index = CommanderWatch
 
 ---@param teamID TeamID
@@ -118,6 +119,21 @@ local function getGuard(teamID, commanderID, x, z)
 	return metal
 end
 
+---The enemies that are coming for a unit, when they are too strong for it and those who guard it.
+---@param teamID TeamID
+---@param unitID UnitID
+---@param contacts McpContact[]
+---@param x number
+---@param z number
+---@param enough number metal of enemies from which they are a threat
+---@return McpCommanderThreat? threat all that are near
+---@return boolean isStrong
+function CommanderWatch.FindThreat(teamID, unitID, contacts, x, z, enough)
+	local threat = findThreat(contacts, x, z)
+	local isStrong = threat ~= nil and threat.near >= enough and threat.near >= getGuard(teamID, unitID, x, z) / 2
+	return threat, isStrong
+end
+
 ---@param unitID UnitID
 ---@return number
 local function getHealth(unitID)
@@ -138,10 +154,8 @@ function CommanderWatch:checkOne(unitID, contacts, frame)
 	commander.health = health
 
 	local x, _, z = Spring.GetUnitPosition(unitID)
-	local threat = findThreat(contacts, x, z)
-	local isStrong = threat ~= nil
-		and threat.near >= THREAT_METAL * health
-		and threat.near >= getGuard(self.teamID, unitID, x, z) / 2
+	local threat, isStrong =
+		CommanderWatch.FindThreat(self.teamID, unitID, contacts, x, z, CommanderWatch.THREAT_METAL * health)
 	if not isStrong and not isLosing then
 		if commander.threatFrame and frame - commander.threatFrame >= CALM_FRAMES then
 			commander.toldMetal, commander.isLowTold, commander.threatFrame = nil, nil, nil

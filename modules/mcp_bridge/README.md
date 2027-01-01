@@ -58,6 +58,7 @@ MCP client  <-- stdio -->  server  ---- TCP, 127.0.0.1 -->  widget (LuaUI)  <-->
 | `unit_kinds.lua` | Sorts unit types into kinds, and tells which need orders |
 | `build_places.lua` | Finds the nearest legal place for a building, or says why there is none |
 | `routes.lua` | The way that units take, and the known enemies that can fire at them on it |
+| `detours.lua` | Ways around these enemies |
 | `flight.lua` | Has builders that reclaim with `flee` run from enemies |
 | `reach.lua` | Whether builders can get to where they are to build |
 | `lost_extractors.lua` | The extractors that a team lost and has not replaced |
@@ -366,7 +367,7 @@ estimates without a source.
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `give_orders` | `orders`, a list of up to 100 | `results`, one per order in the same sequence: `ok`, `units` (count), `error`, `skipped`, the IDs that are dead or not the team's, `retreating`, how many of a `group` were left out, `places` of a `build` order, the `[x, z]` of each building, and `cannot_reach`, the builders that were left out of it because they have no way there. `resumed` has the IDs of those that stood there [unfinished](#unfinished-buildings), and `abandoned` the buildings that the order leaves so. `kept_back` lists the units that `stay_within` turns back before they get there. `route` warns of [the way of a `move`](#dangers-on-the-way). `returns_to` names the groups whose script or standing order has the units back [after the order](#groups-and-standing-orders), and `taken_from` those that do not, because `patrol` and `guard` never end |
+| `give_orders` | `orders`, a list of up to 100 | `results`, one per order in the same sequence: `ok`, `units` (count), `error`, `skipped`, the IDs that are dead or not the team's, `retreating`, how many of a `group` were left out, `places` of a `build` order, the `[x, z]` of each building, and `cannot_reach`, the builders that were left out of it because they have no way there. `resumed` has the IDs of those that stood there [unfinished](#unfinished-buildings), and `abandoned` the buildings that the order leaves so. `kept_back` lists the units that `stay_within` turns back before they get there. `route` tells of [dangers on the way, and the way around them](#dangers-on-the-way). `evading` lists the units that run from enemies by `evade`, and carry the order out after that. `returns_to` names the groups whose script or standing order has the units back [after the order](#groups-and-standing-orders), and `taken_from` those that do not, because `patrol` and `guard` never end |
 | `plan_opening` | `steps`, a list of up to 20: `name`, `count`, `dx`, `dz` (elmos from the builder, default 0), `then_produce` | `steps` (count). Refused after the first minute. See [below](#the-planned-opening) |
 | `set_group` | `group`, `add`, `remove`, `join_from`, `join_kind`, `retreat`, `attack_when_gathered`, `defend`, `scout`, `avoid_guns`, `stay_within`, `balance_economy`, `rebuild`, `claim_metal`, `reclaim`, `cancel`, `disband` | The group, as [below](#groups-and-standing-orders), and `skipped` for the IDs in `add` that are dead or not the team's |
 | `run_script` | `group`, `name`, `code` (Lua, up to 16000 characters; without it, the script `name` of the library runs), `description`, `args` (an object) | `group`, `script`, `not_saved` (why, if the library could not keep it), `state` (`running` or `ended`), `problem`. An error, with the line, when the script fails before its first pause. See [below](#scripts) |
@@ -430,7 +431,7 @@ for 15 seconds, and buildings until the team sees that they are gone.
 
 ### Dangers on the way
 
-`get_path` and the `route` of a `move` count these enemies, when the way comes within their reach:
+`get_path` and the `route` of an order count these enemies, when the way comes within their reach:
 
 | | Counts for ground units and ships | Counts for aircraft |
 | --- | --- | --- |
@@ -440,13 +441,30 @@ for 15 seconds, and buildings until the team sees that they are gone.
 Many lasers may fire at aircraft and do almost no damage to them. A gun counts as anti-air when it hits only aircraft, or does at
 least half its usual damage to them. In Zero-K most lasers do, so they count. A `get_path` in a script has no `troops`.
 
-A `move` goes ahead whatever is on its way. Its result has `route` when one of these holds:
+The path finder of the engine knows nothing of enemies. So with `move`, `build`, `repair`, `reclaim`, `resurrect`, `capture`, `load` and
+`unload`, the bridge looks for a way around them when they would win against the units or come close to it, and puts moves to up to 9
+places on it in front of the order. This is how it picks the way:
 
+- On a grid of 192 elmos, it takes the cheapest way over terrain that the units can pass. Ground that enemies reach counts 7 times its length
+  for one enemy, and up to 25 times for four or more. The engine then finds the path between the places.
+- The detour must leave at most half of the danger, and be at most 2.5 times as long as the shortest way, and 1500 elmos more. Otherwise the units
+  go the shortest way, and the result warns. They also do with `shortest`, or when `stay_within` forbids a place on the detour.
+- It is found once, when the order is given. Units do not turn off for enemies that show up later; `evade`, `avoid_guns` and `withdraw` are for that.
+- One call looks for at most 5 detours, which take 2 to 3 ms each on a map of 12288 by 12288 elmos.
+
+`get_path` shows the same way as `detour`, with a `length`, `seconds`, `waypoints`, `guns`, `troops` and `unseen` of its own. The orders of scripts
+and standing orders take no detours, except for `evade`.
+
+`fight`, `attack`, `patrol` and `guard` go the shortest way, and have no `route`.
+
+An order goes ahead whatever is on its way. Its result has `route` when one of these holds:
+
+- The units go around enemies. `avoids` is `{name: count}` of those, and `shortest` the length of the shortest way.
 - The enemies on the way would win or come close to it: the `advantage` of all units of the order over all of these enemies
-  together, as in [`compare_strength`](#comparing-strength), is below 1.5. It is 0 for unarmed units. `enemies` is `{name: count}`, and `danger_at` is
+  together, as in [`compare_strength`](#comparing-strength), is below 1.5. These are the ones left after a detour. For builders, those do not count that reach only the last bit of the way, where they already build. It is 0 for unarmed units. `enemies` is `{name: count}`, and `danger_at` is
   the `[x, z]` where the way first comes within their reach. Those that already reach the units at the start are left out, because leaving may be the point.
-- The way ends more than 256 elmos from the place, because it leads no nearer: `stops_at` is that `[x, z]`.
-- It is at least twice as long as the straight line, and 1000 elmos longer.
+- A `move` ends more than 256 elmos from the place, because it leads no nearer: `stops_at` is that `[x, z]`.
+- The way of a `move` is at least twice as long as the straight line, and 1000 elmos longer.
 
 `length` and `direct` are always there. With `queue`, the way starts where the queue ends. Units of one order that start apart, or move
 in different ways, have a way each: up to 3 are looked at, those with the most metal first, and `route` has the worst, with `unit_ids`
@@ -686,6 +704,7 @@ has one kind:
 | --- | --- | --- |
 | `retreat` | `x`, `z`, `below` (default 0.3), `until` (default 0.9) | A member whose health falls under `below` moves to the place, and rejoins the others at `until` |
 | `withdraw` | `x`, `z`, `below` (default 0.7) | All members go to the place together when their `advantage` stays below `below` for two looks, of which it takes three a second, over the enemies within 1500 elmos of the member that is nearest to one. It looks once an enemy army is within 1200 elmos, or a turret within 200 of its range, so mostly before the first shot. Members then stand by until 80% are there. `attack_when_gathered` and `defend` send the group to no fight with less than 1.25 times `below`. `outmatched` tells of both |
+| `evade` | `x`, `z` (optional), `cloak` (default true) | A member runs from enemies that can have it in range within 15 seconds and are [too strong for it](#evading), to the place, or else to the nearest safe turret or factory. It cloaks when the energy allows. After 15 seconds of calm it goes on with its orders |
 | `attack_when_gathered` | `count`, `x`, `z`, `target_x`, `target_z`, `repeat` (default false), `together` (default true), `commit` (default false) | The members gather. Once `count` are there, all of these fight their way to the target, at the [pace of the slowest](#arriving-together). With `commit`, nothing calls them off then. Ends then, unless it repeats |
 | `defend` | `x`, `z`, `radius` (max 5000), `help_radius`, `strict` (default false) | The members wait at the place, and fight visible enemies within the radius. When something that moves on the ground hits the team from up to 1500 elmos further out, they go after it, unless the enemies there are worth more than 1.5 times their metal. With `help_radius`, they also go to a constructor or commander of the team that an enemy hits within that distance of the place. Of several such groups the nearest goes. With `strict`, members do none of this, and turn back as soon as they are outside the radius. They don't fall back from enemies that outrange them either, so artillery can shell them unanswered |
 | `scout` | `x`, `z`, `radius` (all three left out: the whole map), `every` (30 to 3600 seconds, default 120) | Each member goes to the nearest place that was out of sight for that long and that no other goes to, and home when none is left. Where a scout is lost, none goes for 5 minutes |
@@ -709,6 +728,7 @@ Who goes first:
   where it is. Units on `patrol` or `guard` are never done. Setting a fire state or another state changes nothing here.
 - `withdraw` goes before the client's direct orders, because these are often older than what the group has run into, but not before a person's. An
   order to the `group` fails while it withdraws. One by `unit_ids` goes ahead, and `withdraw` leaves these units alone until they have carried it out.
+- `evade` goes before the client's direct orders too, which the unit keeps for later, but not before a person's.
 - An order to a `group` leaves out the members that are retreating.
 - An order with `commit` goes before all standing orders but `stay_within`.
 - `avoid_guns` lets a client's `fight` or `attack` go ahead when it leads to a place within the gun's reach, and stops
@@ -718,6 +738,20 @@ Who goes first:
   units that find work for themselves, leave out what is outside.
 - Builders stay away while armed enemies, or enemy defences seen earlier, reach the site.
 - A building that the team removes on purpose is no longer rebuilt, and an upgrade takes the place of the old one.
+
+#### Evading
+
+Enemies are too strong when those near are worth at least 400 metal, less for a unit that is hurt or cheaper than that, and at least half of the
+team's other armed units within 800 elmos. That is what makes `commander_threatened`, too. Any armed enemy is too strong for an unarmed unit. A unit with less
+than half of its health also runs while it loses more.
+
+The unit goes around other enemies on the way, and picks another place when enemies reach the first. Without any safe place it runs straight away from them.
+Its orders stay in the queue. Enemies that went out of sight count where they were seen for 60 seconds. When some are still where the next order leads after 90 seconds, it drops them all, so that the client hears that it is idle.
+
+It cloaks when the team has energy for 5 seconds of that and 30% of its storage beyond, and ends it when less than those 30% are left. A commander in BAR takes 100 energy a second standing
+and 1000 moving, so early in a match it cloaks only once it is there, if at all.
+
+#### Withdrawing in time
 
 What `withdraw` saves depends on how early the team sees the enemy. Measured in engine 2026.09.03 on flat ground, one fight each and counted after 45 to 75 seconds, in which both sides
 `fight` towards each other and the group's place is 2800 elmos behind the clash:
@@ -745,7 +779,7 @@ Each group in the results has:
 | `spread`, `farthest` | Elmos from the centre within which four fifths of its units are, and to the last of them. Left out for a single unit |
 | `orders` | `{order: count}`, `none` included |
 | `join_from`, `join_kind` | Present when factories feed the group |
-| `standing_orders` | By kind, the fields it was given and how far it is: `retreating` (unit IDs), `withdrawing` (count), `gathered` and `on_the_way`, `defenders` and `fighting`, `buildings` (count) and `missing`, `under_way` with `open_spots`, `out_of_reach` (how many of those its builders cannot get to) and `deadly_spots` (left out because builders died there), `outside` (count), `wrecks_left` or `overdue` places, `guns` known and units `held`, `built` and `building`, and `waiting_for`, why nothing happens |
+| `standing_orders` | By kind, the fields it was given and how far it is: `retreating` and `evading` (unit IDs), `withdrawing` (count), `gathered` and `on_the_way`, `defenders` and `fighting`, `buildings` (count) and `missing`, `under_way` with `open_spots`, `out_of_reach` (how many of those its builders cannot get to) and `deadly_spots` (left out because builders died there), `outside` (count), `wrecks_left` or `overdue` places, `guns` known and units `held`, `built` and `building`, and `waiting_for`, why nothing happens |
 | `on_direct_orders` | How many units a direct order keeps from all this, or their IDs when `list_groups` names the group |
 
 `script` is `true` while a script commands the group.
@@ -773,7 +807,7 @@ What keeps a script in bounds:
 A direct order wins over a script as it does over a standing order, and the script has the unit back in the same way. The
 unit then gets the script's last order again, as one does that `add` names, with those queued behind it, because the script may have no reason to repeat
 it. That is left out when one of them is no `move`, `fight`, `patrol`, `guard` or `attack` on a unit. While all units of
-the group are away, on direct orders or retreating, the script pauses. `retreat` and `withdraw` go on beside a script, and so do
+the group are away, on direct orders or retreating, the script pauses. `retreat`, `withdraw` and `evade` go on beside a script, and so do
 `avoid_guns` and `stay_within`, which let the script have a unit back once it has turned round. A group with another standing order takes
 no script, and a group with a script no other standing order.
 

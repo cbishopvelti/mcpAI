@@ -22,10 +22,19 @@ local WAY_IN = 0.8 -- of an area's radius, so that a unit that left does not go 
 ---@field isByPerson boolean
 ---@field idleFrame integer? since when the unit has nothing left to do
 
+---@class McpEvasion a unit on the run from enemies
+---@field sinceFrame integer
+---@field dangerFrame integer when there last was danger
+---@field stepFrame integer? when it was last sent
+---@field place number[]? where it runs to
+---@field hasCloaked boolean? whether it cloaked for this
+
 ---@class McpGroupMember
 ---@field unitID UnitID
 ---@field retreat "away"|"overruled"|nil overruled while it carries out a direct order that came after
 ---@field withdraw "away"|"overruled"|nil the same, while the whole group withdraws
+---@field evade McpEvasion?
+---@field health number? fraction that it had a second ago
 ---@field direct McpDirectOrder?
 ---@field isReleased boolean whether it went off to the attack that the group gathered for
 ---@field orderedFrame integer? when it last got a direct order
@@ -45,7 +54,8 @@ local WAY_IN = 0.8 -- of an area's radius, so that a unit that left does not go 
 ---@field members McpGroupMember[] finished and alive, by unit ID
 ---@field orders table<string, table> the group's standing orders by kind
 ---@field isTaken table<UnitID, true> builders that have got work in this turn
----@field command fun(unitIDs: UnitID[], commandID: integer, params: number[], isQueued: boolean?)
+---@field enemies McpEnemyGroups
+---@field command fun(unitIDs: UnitID[], commandID: integer, params: number[], options: string[]?)
 ---@field send fun(unitIDs: UnitID[], commandID: integer, params: number[], isTogether: boolean?, isCommitted: boolean?)
 ---@field isIdle fun(unitID: UnitID): boolean
 ---@field isCommitted fun(unitID: UnitID): boolean whether it carries out an order that nothing is to call it off from
@@ -219,6 +229,7 @@ function Troops.GetReady(troops)
 			and not member.direct
 			and not member.retreat
 			and not member.withdraw
+			and not member.evade
 			and Troops.GetType(member.unitID).isMobile
 	end)
 end

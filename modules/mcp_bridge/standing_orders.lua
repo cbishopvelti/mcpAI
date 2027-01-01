@@ -5,6 +5,7 @@ return {
 	KINDS = {
 		retreat = require("modules/mcp_bridge/standing_orders/retreat"),
 		withdraw = require("modules/mcp_bridge/standing_orders/withdraw"),
+		evade = require("modules/mcp_bridge/standing_orders/evade"),
 		defend = require("modules/mcp_bridge/standing_orders/defend"),
 		attack_when_gathered = require("modules/mcp_bridge/standing_orders/attack"),
 		rebuild = require("modules/mcp_bridge/standing_orders/rebuild"),
@@ -18,6 +19,7 @@ return {
 	-- The first has first call on a unit.
 	SEQUENCE = {
 		"retreat",
+		"evade",
 		"withdraw",
 		"defend",
 		"attack_when_gathered",

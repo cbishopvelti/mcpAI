@@ -50,6 +50,8 @@ describe("MCP bridge orders", function()
 	local isCutOff ---@type table<integer, boolean> builders without a way to where they are to build
 	local teamRules ---@type table<string, string>
 	local env ---@type table
+	local lastWish ---@type table of the last look at a way
+	local waypoints ---@type number[][]?
 	local checked ---@type table[] ways that were looked at
 	local fleeing ---@type table<integer, true>
 	local queue ---@type table[] what the simulation holds for every unit
@@ -60,7 +62,7 @@ describe("MCP bridge orders", function()
 		directlyOrdered, interrupted, freeFrom = {}, {}, 0
 		followed = {}
 		isCutOff, teamRules, boundTo = {}, {}, {}
-		checked, fleeing = {}, {}
+		checked, fleeing, waypoints = {}, {}, nil
 		groups = {
 			getOrderable = function(_, name)
 				if name == "army" then
@@ -77,6 +79,7 @@ describe("MCP bridge orders", function()
 			onOrder = function(_, unitIDs, order)
 				followed[#followed + 1] = { unitIDs, order.isTogether, order.isCommitted }
 			end,
+			getEvading = function() end,
 			onDirectOrder = function(_, unitIDs)
 				table.append(directlyOrdered, unitIDs)
 				return interrupted
@@ -139,9 +142,11 @@ describe("MCP bridge orders", function()
 					NoteEnd = function(plan)
 						plan.ends = plan.ends + 1
 					end,
-					Check = function(_, plan, _, x, z, isQueued)
-						checked[#checked + 1] = { x, z, isQueued }
-						return { length = plan.ends + 1 }
+					Check = function(_, plan, unitIDs, x, z, wish)
+						checked[#checked + 1] = { x, z, wish.isQueued }
+						lastWish = wish
+						local detours = waypoints and { { unitIDs = unitIDs, waypoints = waypoints } } or {}
+						return { length = plan.ends + 1 }, detours
 					end,
 				},
 				["modules/mcp_bridge/flight.lua"] = {
@@ -219,7 +224,9 @@ describe("MCP bridge orders", function()
 					return units[unitID].isDead or false
 				end,
 				GetUnitPosition = function(unitID)
-					return units[unitID] and 1
+					if units[unitID] then
+						return 1, 1, 1
+					end
 				end,
 				GetFeaturePosition = function(featureID)
 					return featureID == 5 and 1 or nil
@@ -266,6 +273,34 @@ describe("MCP bridge orders", function()
 		result =
 			orders.give_orders(MY_TEAM, { orders = { { unit_ids = { 13 }, command = "move", x = 1, z = 2 } } }, groups)
 		assert.is_nil(result.results[1].route)
+	end)
+
+	it("sends units around enemies, before what was ordered", function()
+		waypoints = { { 7, 0, 8 }, { 9, 0, 10 } }
+		local function giveOne(order)
+			given = {}
+			order.unit_ids = { 11 }
+			return orders.give_orders(MY_TEAM, { orders = { order } }, groups, {}).results[1]
+		end
+		giveOne({ command = "move", x = 100, z = 200 })
+		assert.same({
+			{ { 11 }, CMD.MOVE, { 100, 50, 200 }, {} },
+			{ { 11 }, CMD.INSERT, { -2, CMD.MOVE, 0, 7, 0, 8 }, { "alt" } },
+			{ { 11 }, CMD.INSERT, { -2, CMD.MOVE, 0, 9, 0, 10 }, { "alt" } },
+		}, given)
+		assert.same({ false, false }, { lastWish.isShortest, lastWish.isWork })
+
+		-- behind what the unit has, and in front of all that this order adds
+		giveOne({ command = "build", name = "armsolar", x = 640, z = 640, count = 2, queue = true })
+		assert.equal(4, #given)
+		assert.same({ -3, CMD.MOVE, 0, 7, 0, 8 }, given[3][3])
+		assert.is_true(lastWish.isWork)
+
+		giveOne({ command = "move", x = 100, z = 200, shortest = true })
+		assert.is_true(lastWish.isShortest)
+		giveOne({ command = "fight", x = 100, z = 200 })
+		assert.equal(1, #given)
+		assert.is_false(giveOne({ command = "fight", x = 100, z = 200, shortest = true }).ok)
 	end)
 
 	it("has builders flee while they reclaim, until another order replaces that", function()

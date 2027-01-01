@@ -81,7 +81,7 @@ end
 ---@param z number
 ---@param isAircraft boolean
 ---@return McpDanger? the nearest enemy that can fire at the place, or can in some seconds
-local function findDanger(contacts, memories, x, z, isAircraft)
+function Flight.FindDanger(contacts, memories, x, z, isAircraft)
 	local nearest
 	local nearestDistance = math.huge
 	local function check(enemy, reach)
@@ -133,6 +133,14 @@ local function goTowards(fromX, fromZ, toX, toZ, distance)
 	return fromX + (toX - fromX) * scale, fromZ + (toZ - fromZ) * scale
 end
 
+---@param x number
+---@param z number
+---@param danger McpDanger one whose place is known
+---@return number[] position straight away from it
+function Flight.GetWayOut(x, z, danger)
+	return toPosition(goTowards(x, z, danger.x, danger.z, -AWAY_DISTANCE))
+end
+
 ---Picks the nearest turret or factory that is safe itself, and that the builder gets to before the enemy does.
 ---@param teamID TeamID
 ---@param x number
@@ -140,7 +148,7 @@ end
 ---@param danger McpDanger
 ---@param isSafe fun(x: number, z: number): boolean
 ---@return number[]? position nil when there is nowhere to go
-local function findRefuge(teamID, x, z, danger, isSafe)
+function Flight.FindRefuge(teamID, x, z, danger, isSafe)
 	local candidates = {}
 	for _, unitID in ipairs(Spring.GetTeamUnits(teamID)) do
 		local unitDefID = Spring.GetUnitDefID(unitID)
@@ -166,7 +174,7 @@ local function findRefuge(teamID, x, z, danger, isSafe)
 	if not danger.x then
 		return nil
 	end
-	local position = toPosition(goTowards(x, z, danger.x, danger.z, -AWAY_DISTANCE))
+	local position = Flight.GetWayOut(x, z, danger)
 	return isSafe(position[1], position[3]) and position or nil
 end
 
@@ -196,7 +204,8 @@ local function readQueue(unitID)
 		if i == 1 and command.id == CMD.MOVE and command.options.meta then
 			stepTag = command.tag
 		else
-			if isReclaiming == nil then
+			-- a way around enemies begins with moves
+			if isReclaiming == nil and command.id ~= CMD.MOVE then
 				isReclaiming = command.id == CMD.RECLAIM
 			end
 			if command.id == CMD.RECLAIM then
@@ -241,7 +250,7 @@ local function steer(unitID, fleer, contacts, memories, mayGo, frame)
 	end
 	local isAircraft = UnitDefs[Spring.GetUnitDefID(unitID)].canFly or false
 	local function find(x, z)
-		return findDanger(contacts, memories, x, z, isAircraft)
+		return Flight.FindDanger(contacts, memories, x, z, isAircraft)
 	end
 	local x, _, z = Spring.GetUnitPosition(unitID)
 	local danger = findDangerFor(fleer, x, z, find, frame)
@@ -268,7 +277,7 @@ local function steer(unitID, fleer, contacts, memories, mayGo, frame)
 	end
 	-- without a new danger it waits where it fled to
 	local position = not isFollowed and fleer.refuge
-		or findRefuge(fleer.teamID, x, z, danger or {}, function(placeX, placeZ)
+		or Flight.FindRefuge(fleer.teamID, x, z, danger or {}, function(placeX, placeZ)
 			return not find(placeX, placeZ) and mayGo(unitID, placeX, placeZ)
 		end)
 	if not position then
