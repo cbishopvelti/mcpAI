@@ -48,12 +48,15 @@ describe("MCP bridge orders", function()
 	local isCutOff ---@type table<integer, boolean> builders without a way to where they are to build
 	local teamRules ---@type table<string, string>
 	local env ---@type table
+	local checked ---@type table[] ways that were looked at
+	local fleeing ---@type table<integer, true>
 	local queue ---@type table[] what the simulation holds for every unit
 
 	before_each(function()
 		given, blocked, frame, queue, isBuilding = {}, false, 100, {}, false
 		directlyOrdered, interrupted, freeFrom = {}, {}, 0
 		isCutOff, teamRules, boundTo = {}, {}, {}
+		checked, fleeing = {}, {}
 		groups = {
 			getOrderable = function(_, name)
 				if name == "army" then
@@ -119,6 +122,30 @@ describe("MCP bridge orders", function()
 			includes = {
 				["modules/mcp_bridge/queries.lua"] = {},
 				["modules/mcp_bridge/standing_orders/troops.lua"] = {},
+				["modules/mcp_bridge/routes.lua"] = {
+					NewPlan = function()
+						return { ends = 0 }
+					end,
+					NoteEnd = function(plan)
+						plan.ends = plan.ends + 1
+					end,
+					Check = function(_, plan, _, x, z, isQueued)
+						checked[#checked + 1] = { x, z, isQueued }
+						return { length = plan.ends + 1 }
+					end,
+				},
+				["modules/mcp_bridge/flight.lua"] = {
+					Watch = function(_, unitIDs)
+						for _, unitID in ipairs(unitIDs) do
+							fleeing[unitID] = true
+						end
+					end,
+					Forget = function(unitIDs)
+						for _, unitID in ipairs(unitIDs) do
+							fleeing[unitID] = nil
+						end
+					end,
+				},
 				["modules/mcp_bridge/reach.lua"] = {
 					Split = function(unitIDs)
 						return table.filterArray(unitIDs, function(unitID)
@@ -209,6 +236,43 @@ describe("MCP bridge orders", function()
 		OrderMessage = SpecEnv.include(env, "modules/mcp_bridge/order_message.lua")
 		orders = SpecEnv.include(env, "modules/mcp_bridge/orders.lua")
 		firstProduction = SpecEnv.include(env, "modules/mcp_bridge/first_production.lua")
+	end)
+
+	it("warns of the way of a move, from where the orders before it end", function()
+		checked = {}
+		local result = orders.give_orders(MY_TEAM, {
+			orders = {
+				{ unit_ids = { 13 }, command = "move", x = 100, z = 200 },
+				{ unit_ids = { 13 }, command = "fight", x = 300, z = 400, queue = true },
+				{ unit_ids = { 13 }, command = "move", x = 500, z = 600, queue = true },
+			},
+		}, groups, {})
+		assert.same({ length = 1 }, result.results[1].route)
+		assert.is_nil(result.results[2].route)
+		assert.same({ length = 3 }, result.results[3].route)
+		assert.same({ { 100, 200, false }, { 500, 600, true } }, checked)
+
+		-- scripts have it left out
+		result =
+			orders.give_orders(MY_TEAM, { orders = { { unit_ids = { 13 }, command = "move", x = 1, z = 2 } } }, groups)
+		assert.is_nil(result.results[1].route)
+	end)
+
+	it("has builders flee while they reclaim, until another order replaces that", function()
+		local function giveOne(fields)
+			local order = table.merge({ unit_ids = { 11 }, command = "reclaim", x = 1, z = 2, radius = 3 }, fields)
+			return orders.give_orders(MY_TEAM, { orders = { order } }, groups).results[1]
+		end
+		assert.is_true(giveOne({ flee = true }).ok)
+		assert.same({ [11] = true }, fleeing)
+		giveOne({ command = "move", queue = true })
+		assert.same({ [11] = true }, fleeing)
+		giveOne({ command = "wait" })
+		assert.same({ [11] = true }, fleeing)
+		giveOne({})
+		assert.same({}, fleeing)
+		assert.is_false(giveOne({ command = "move", flee = true }).ok)
+		assert.is_false(giveOne({ flee = 1 }).ok)
 	end)
 
 	local function give(order)

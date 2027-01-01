@@ -4,10 +4,12 @@
 local BuildPlaces = require("modules/mcp_bridge/build_places")
 local BuildSites = require("modules/mcp_bridge/build_sites")
 local FirstProduction = require("modules/mcp_bridge/first_production")
+local Flight = require("modules/mcp_bridge/flight")
 local GameFacts = require("modules/mcp_bridge/game_facts")
 local Missiles = require("modules/mcp_bridge/missiles")
 local OrderMessage = require("modules/mcp_bridge/order_message")
 local Reach = require("modules/mcp_bridge/reach")
+local Routes = require("modules/mcp_bridge/routes")
 local Unfinished = require("modules/mcp_bridge/unfinished")
 local UnitBlocking = require("common/unitBlocking")
 
@@ -656,15 +658,43 @@ local function without(unitIDs, leftOut)
 end
 
 ---@param teamID TeamID
+---@param order table one that was given
+---@param places integer[][]? of its buildings
+---@param unitIDs UnitID[]
+---@param routes McpRoutePlan
+---@return table? route what is wrong with the way of a `move`. The other commands are for fights, or have work to do there
+local function followRoute(teamID, order, places, unitIDs, routes)
+	local x, z = order.x, order.z
+	local isMove = order.command == "move"
+	local route = isMove and Routes.Check(teamID, routes, unitIDs, x, z, order.queue or false) or nil
+	if places then
+		x, z = places[#places][1], places[#places][2]
+	elseif order.target_id then
+		local _
+		x, _, z = Spring.GetUnitPosition(order.target_id)
+	elseif order.feature_id then
+		local _
+		x, _, z = Spring.GetFeaturePosition(order.feature_id)
+	end
+	if x and z then
+		Routes.NoteEnd(routes, unitIDs, x, z)
+	end
+	return route
+end
+
+---@param teamID TeamID
 ---@param order any
 ---@param groups McpGroups
 ---@param isKnownSite table<UnitID, true> unfinished buildings that need no warning
+---@param routes McpRoutePlan?
 ---@return table result
-local function giveOrder(teamID, order, groups, isKnownSite)
+local function giveOrder(teamID, order, groups, isKnownSite, routes)
 	if type(order) ~= "table" then
 		return { ok = false, error = "An order must be an object" }
 	elseif order.queue and order.finish_first then
 		return { ok = false, error = "Give queue or finish_first, not both" }
+	elseif order.flee ~= nil and (order.command ~= "reclaim" or type(order.flee) ~= "boolean") then
+		return { ok = false, error = "flee is true or false, and only for reclaim" }
 	end
 	local unitIDs, skipped, retreating
 	if order.group ~= nil then
@@ -682,7 +712,7 @@ local function giveOrder(teamID, order, groups, isKnownSite)
 		end
 	end
 	local unitCount, err, details = giveToUnits(teamID, order, unitIDs)
-	local interrupted, abandoned, keptBack
+	local interrupted, abandoned, keptBack, route
 	if unitCount and not (COMMANDS[order.command] or {}).isState then
 		unitIDs = without(unitIDs, details and details.cannot_reach) -- these go on with what they had
 		if not order.queue and not order.finish_first then
@@ -691,6 +721,13 @@ local function giveOrder(teamID, order, groups, isKnownSite)
 			end
 			-- the units still have their old orders, because the new ones are on their way to the simulation
 			abandoned = Unfinished.FindAbandoned(teamID, unitIDs, isKnownSite)
+		end
+		route = routes and followRoute(teamID, order, details and details.places, unitIDs, routes)
+		if not order.queue then
+			Flight.Forget(unitIDs)
+		end
+		if order.flee then
+			Flight.Watch(teamID, unitIDs)
 		end
 		keptBack = findKeptBack(order, details and details.places, unitIDs, groups)
 		interrupted = groups:onDirectOrder(unitIDs, false)
@@ -705,6 +742,7 @@ local function giveOrder(teamID, order, groups, isKnownSite)
 		taken_from = isEndless and interrupted or nil,
 		abandoned = abandoned,
 		kept_back = keptBack,
+		route = route,
 		launch = details and details.launch,
 		places = details and details.places,
 		resumed = details and details.resumed,
@@ -731,9 +769,10 @@ local Orders = {}
 ---@param teamID TeamID
 ---@param params table
 ---@param groups McpGroups
+---@param enemies McpEnemyGroups? to have the result warn of dangerous ways. Scripts go without, as they order too often
 ---@return table? result
 ---@return string? err
-function Orders.give_orders(teamID, params, groups)
+function Orders.give_orders(teamID, params, groups, enemies)
 	local orders = params.orders
 	if type(orders) ~= "table" or #orders == 0 or #orders > MAX_ORDERS then
 		return nil, "orders must be a list of 1 to " .. MAX_ORDERS .. " orders"
@@ -742,8 +781,9 @@ function Orders.give_orders(teamID, params, groups)
 		return nil, "The game has not started"
 	end
 	local results, isKnownSite = {}, getCaredFor(orders)
+	local routes = enemies and Routes.NewPlan(enemies)
 	for i = 1, #orders do
-		results[i] = giveOrder(teamID, orders[i], groups, isKnownSite)
+		results[i] = giveOrder(teamID, orders[i], groups, isKnownSite, routes)
 	end
 	return { results = results }
 end

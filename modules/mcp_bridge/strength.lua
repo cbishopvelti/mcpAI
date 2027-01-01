@@ -339,6 +339,27 @@ function Strength.Compare(teamID, params, groups, enemies)
 	}
 end
 
+---How the units would do against these enemies, if they met them all at once. To be called as the team.
+---@param unitIDs UnitID[]
+---@param threats McpRouteThreat[]
+---@param enemies McpEnemyGroups
+---@return number? advantage 0 for unarmed units, nil when none of the enemies can hurt them
+function Strength.Weigh(unitIDs, threats, enemies)
+	local own, enemy = gatherOwn(unitIDs), newForce()
+	if own.count == 0 then
+		return 0
+	end
+	for _, threat in ipairs(threats) do
+		if threat.defID then
+			addUnit(enemy, UnitDefs[threat.defID])
+		else
+			enemy.unknown = enemy.unknown + 1
+		end
+	end
+	guessUnknown(enemy, own, enemies)
+	return getAdvantage(own, enemy)
+end
+
 ---@class McpOdds
 ---@field advantage number? nil when no enemy can hurt the units
 ---@field enemies table<string, integer>

@@ -126,6 +126,9 @@ class GetPath(Params):
     """How far a place is for a unit of yours, whether it can get there, and which known enemy guns cover the way.
 
     `seconds` is the time at full speed. When `reachable` is false, the last of the `waypoints` is as near as it gets.
+    `guns` are enemy buildings and `troops` armies seen lately. For aircraft both have only what is made to hit them, so
+    check the way before you send bombers. `unseen` is the share of the way, from 0 to 1, that you do not see now: there
+    may be more that you do not know of, so scout it first.
     """
 
     unit_id: int
@@ -281,6 +284,7 @@ class Order(Params):
         Literal["hold_fire", "return_fire", "fire_at_will", "hold_position", "maneuver", "roam", "low", "normal", "high"] | None
     ) = None
     enabled: bool | None = None
+    flee: Annotated[bool | None, Field(description="For reclaim: the builders run from enemies, and go on once it is calm")] = None
 
 
 class GiveOrders(ActingParams):
@@ -296,7 +300,9 @@ class GiveOrders(ActingParams):
     - attack, dgun: `target_id`, or `x`, `z`
     - guard, load, capture: `target_id`. Construction turrets need no guard: they help build and repair what is in reach.
     - repair: `target_id`, or `x`, `z`, `radius`
-    - reclaim: `target_id`, `feature_id`, or `x`, `z`, `radius`
+    - reclaim: `target_id`, `feature_id`, or `x`, `z`, `radius`. Outside your base, set `flee: true`: when armed enemies come near,
+      the builders run to the nearest safe turret or factory, and go on 15 seconds after the last sign of danger. After 90
+      seconds of danger they give up and are idle.
     - resurrect: `feature_id`, or `x`, `z`, `radius`
     - unload: `x`, `z`, optional `radius` (default 100)
     - build: `name`, `x`, `z`, optional `count`, `radius` (default 600) and `facing`. For builders. Each building goes to
@@ -327,6 +333,11 @@ class GiveOrders(ActingParams):
 
     `abandoned` lists half-built buildings that nobody builds any more because of the order, and that will decay. Unless
     you meant that, have a builder `repair` its `unit_id`. `finish_first: true` avoids it.
+
+    `route` warns of the way of a `move`, which goes on all the same. `length` against `direct` shows a detour. `enemies` are those
+    you know of that can fire at the units on the way, `advantage` is theirs over all of them as in compare_strength, and
+    `danger_at` where it begins. `stops_at` is where they stop, because there is no way to the place. Unless you accept that, stop them or lead
+    them around with queued moves; get_path has the whole way. No `route` means that you know of no danger, not that there is none.
 
     `kept_back` lists the units that turn back before they get there, because their group has `stay_within`. Cancel that
     or `remove` them if you mean it.
