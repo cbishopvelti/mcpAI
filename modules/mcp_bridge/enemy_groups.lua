@@ -111,10 +111,19 @@ function EnemyGroups:remember(contact, frame)
 	end
 end
 
+---Where the team last saw the unit, or had it on radar.
+---@param unitID UnitID
+---@return { x: number, z: number, frame: integer }?
+function EnemyGroups:getLast(unitID)
+	local contact = self.contacts[unitID]
+	return contact and { x = contact.x, z = contact.z, frame = contact.seenFrame } or self.remembered[unitID]
+end
+
 ---To be called when the team has seen it die.
 ---@param unitID UnitID
 function EnemyGroups:forget(unitID)
 	self.remembered[unitID] = nil
+	self.contacts[unitID] = nil
 end
 
 ---The units that the team saw in the last minutes, and does not see or know from its radar now. Nothing here tells when one

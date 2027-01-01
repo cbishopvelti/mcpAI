@@ -12,6 +12,7 @@ local MAX_ADVANTAGE = 100
 -- units with half the range lost to a force of half their strength. Turrets gain less, as they can't keep their distance.
 local RANGE_POWER, TURRET_RANGE_POWER = 3, 1
 local MAX_RANGE_FACTOR = 2
+local MIN_DAMAGE = 0.2 -- share of the damage that gets through, however much the other side repairs
 local UNKNOWN_UNIT = "unknown"
 local RECENT_FRAMES = 120 * Game.gameSpeed -- in which an army that went out of sight still counts where it was seen
 local MANY_DOTS = 0.5 -- share of the enemies from which the result is a guess
@@ -36,6 +37,9 @@ local MODEL_SHARE = 0.25 -- of the metal of an army, that the enemies seen must 
 ---@field airDamage number
 ---@field turretDamage number the part of surfaceDamage that buildings do
 ---@field turretMetal number the part of metal that is in buildings
+---@field mending number sum of the health that one build power would restore to each unit in a second
+---@field repairers integer construction turrets
+---@field buildPower number of those
 
 ---@return McpForce
 local function newForce()
@@ -53,6 +57,9 @@ local function newForce()
 		airDamage = 0,
 		turretDamage = 0,
 		turretMetal = 0,
+		mending = 0,
+		repairers = 0,
+		buildPower = 0,
 	}
 end
 
@@ -73,6 +80,9 @@ local function addUnit(force, unitDef, health)
 	force.surfaceDamage, force.airDamage = force.surfaceDamage + surface, force.airDamage + air
 	force.units[unitDef.name] = (force.units[unitDef.name] or 0) + 1
 	force.count = force.count + 1
+	if (unitDef.buildTime or 0) > 0 then
+		force.mending = force.mending + unitDef.health / unitDef.buildTime
+	end
 	if (unitDef.speed or 0) == 0 then
 		force.turretDamage = force.turretDamage + surface
 		force.turretMetal = force.turretMetal + (unitDef.metalCost or 0)
@@ -152,6 +162,29 @@ local function getRecent(enemies)
 	end)
 end
 
+---@param force McpForce
+---@return number health per second that its construction turrets restore
+local function getRepair(force)
+	return force.count > 0 and force.buildPower * force.mending / force.count or 0
+end
+
+---Adds the construction turrets that have one of the force in reach.
+---@param force McpForce
+---@param repairers { unitDef: UnitDef, x: number, z: number }[]
+---@param places { x: number, z: number }[] of the force
+local function addRepairers(force, repairers, places)
+	for _, repairer in ipairs(repairers) do
+		local reach = repairer.unitDef.buildDistance or 0
+		local isNear = table.any(places, function(place)
+			return math.distance2dSquared(place.x, place.z, repairer.x, repairer.z) <= reach * reach
+		end)
+		if isNear then
+			force.repairers = force.repairers + 1
+			force.buildPower = force.buildPower + (repairer.unitDef.repairSpeed or repairer.unitDef.buildSpeed or 0)
+		end
+	end
+end
+
 ---The known enemies at the place, and the buildings that can fire at it.
 ---@param teamID TeamID
 ---@param enemies McpEnemyGroups
@@ -162,6 +195,7 @@ end
 ---@return McpForce
 local function gatherEnemies(teamID, enemies, x, z, radius, isFight)
 	local force = newForce()
+	local repairers, places = {}, {}
 	local function isWithin(unitX, unitZ, reach)
 		return math.distance2dSquared(unitX, unitZ, x, z) <= reach * reach
 	end
@@ -173,6 +207,9 @@ local function gatherEnemies(teamID, enemies, x, z, radius, isFight)
 		end
 		if isArmed(unitDef) and isWithin(unitX, unitZ, reach) then
 			addUnit(force, unitDef, health)
+			places[#places + 1] = { x = unitX, z = unitZ }
+		elseif (unitDef.speed or 0) == 0 and unitKinds.GetKind(unitDef.id) == "builder" then
+			repairers[#repairers + 1] = { unitDef = unitDef, x = unitX, z = unitZ }
 		end
 	end
 	for _, contact in ipairs(enemies:getVisible()) do
@@ -201,6 +238,7 @@ local function gatherEnemies(teamID, enemies, x, z, radius, isFight)
 			force.standing = math.min(force.standing, force.unknown)
 		end
 	end
+	addRepairers(force, repairers, places)
 	return force
 end
 
@@ -230,7 +268,7 @@ local function getPower(force, other)
 		return 0
 	end
 	local damage = (force.surfaceDamage * other.surfaceHealth + force.airDamage * other.airHealth) / target
-	return health * damage
+	return health * math.max(damage - getRepair(other), damage * MIN_DAMAGE)
 end
 
 ---@param own McpForce
@@ -357,6 +395,8 @@ local function describe(force)
 		units = force.units,
 		metal = math.floor(force.metal + 0.5),
 		range = force.range > 0 and math.floor(force.range + 0.5) or nil,
+		repair_turrets = force.repairers > 0 and force.repairers or nil,
+		repair_per_second = force.repairers > 0 and math.floor(getRepair(force) + 0.5) or nil,
 	}
 end
 

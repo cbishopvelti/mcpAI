@@ -147,6 +147,7 @@ class CompareStrength(Params):
     `scouted` is the share of the place that you have had in sight or on radar lately. While it is low, `advantage` allows for an
     army as large as yours that stands there unseen, and `at_best` counts only what you know of: the truth lies between, so scout
     until the two are close. A `warning` says so, and when many are only dots on radar. `range` is the longest on each side.
+    `repair_turrets` are construction turrets that repair the enemies there, which `advantage` takes into account.
     """
 
     x: X
@@ -304,7 +305,8 @@ class GiveOrders(ActingParams):
       So use it for battles. `move` and `attack` do none of that.
       `together: true` has them arrive at the same time: all go as fast as the slowest, until one has an enemy in reach. Use it
       whenever fast and slow units attack together.
-    - attack, dgun: `target_id`, or `x`, `z`
+    - attack, dgun: `target_id`, or `x`, `z`. An `attack` goes on when the target gets out of sight: the units go to where it was
+      last known, and attack it once it is found. Nor need it be in sight when you order it: `last_seen` then says where they go.
     - guard, load, capture: `target_id`. Construction turrets need no guard: they help build and repair what is in reach.
     - repair: `target_id`, or `x`, `z`, `radius`
     - reclaim: `target_id`, `feature_id`, or `x`, `z`, `radius`. Outside your base, set `flee: true`: when armed enemies come near,
@@ -570,7 +572,8 @@ class SetGroup(ActingParams):
 class ListGroups(Params):
     """Your groups, each with its place, the types and current orders of its units, and how far each standing order is.
 
-    `health` is the mean, from 0 to 1, left out when full.
+    `health` is the mean, from 0 to 1, left out when full. `x`, `z` is the middle of its units, most are within `spread` of
+    it, and the last is `farthest` away: gather a group that is strung out before it fights.
     """
 
     group: Annotated[str | None, Field(description="Only this one, with the IDs of its units")] = None
