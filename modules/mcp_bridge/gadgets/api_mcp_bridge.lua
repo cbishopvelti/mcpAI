@@ -16,6 +16,7 @@ local IdleUnits = require("modules/mcp_bridge/idle_units")
 local KeptState = require("modules/mcp_bridge/kept_state")
 local Missiles = require("modules/mcp_bridge/missiles")
 local OrderMessage = require("modules/mcp_bridge/order_message")
+local Pace = require("modules/mcp_bridge/pace")
 local Teams = require("modules/mcp_bridge/teams")
 local Turrets = require("modules/mcp_bridge/turrets")
 local Unfinished = require("modules/mcp_bridge/unfinished")
@@ -53,6 +54,11 @@ if gadgetHandler:IsSyncedCode() then
 	end
 
 	local receiveKept = KeptState.NewReceiver()
+	local speedLimits = Pace.NewLimits()
+
+	function gadget:GameFrame(frame)
+		speedLimits:apply(frame)
+	end
 
 	function gadget:RecvLuaMsg(message, playerID)
 		local isKept = receiveKept(message, function(teamID)
@@ -72,6 +78,7 @@ if gadgetHandler:IsSyncedCode() then
 			end
 			local unitIDs = {}
 			local isStockpile = order.commandID == CMD.STOCKPILE
+			local isPace = order.commandID == Pace.COMMAND
 			for _, unitID in ipairs(order.unitIDs) do
 				if isStockpile then
 					if Spring.GetUnitTeam(unitID) == order.teamID and order.params[1] then
@@ -80,6 +87,10 @@ if gadgetHandler:IsSyncedCode() then
 				elseif Spring.GetUnitTeam(unitID) == order.teamID and (wait == nil or isWaiting(unitID) ~= wait) then
 					unitIDs[#unitIDs + 1] = unitID
 				end
+			end
+			if isPace then
+				speedLimits:set(unitIDs, order.params[1] or 0, (Spring.GetGameFrame()))
+				return true
 			end
 			if table.contains(order.options, "finish") then
 				order.options = {}
@@ -157,6 +168,7 @@ local Orders = require("modules/mcp_bridge/orders")
 local PlannedOpening = require("modules/mcp_bridge/planned_opening")
 local Queries = require("modules/mcp_bridge/queries")
 local Scripts = require("modules/mcp_bridge/scripts/runner")
+local SightMap = require("modules/mcp_bridge/sight_map")
 local Snapshot = require("modules/mcp_bridge/snapshot")
 local Strength = require("modules/mcp_bridge/strength")
 local UnitKinds = require("modules/mcp_bridge/unit_kinds")
@@ -218,6 +230,8 @@ local EVENT_CALLINS = {
 ---@field turretOrders table<UnitID, integer> frame at which each construction turret was last told to look for work
 ---@field idleUnits McpIdleUnits
 ---@field combatMicro McpCombatMicro
+---@field pace McpPace
+---@field sightMap McpSightMap
 ---@field groups McpGroups
 ---@field lostExtractors McpLostExtractors
 ---@field scripts McpScripts
@@ -404,6 +418,8 @@ local function newView(seat)
 		turretOrders = {},
 		idleUnits = IdleUnits.new(teamID),
 		combatMicro = combatMicro,
+		pace = Pace.new(teamID),
+		sightMap = earlier.sightMap or SightMap.new(),
 		groups = groups,
 		lostExtractors = lostExtractors,
 		scripts = scripts,
@@ -502,7 +518,8 @@ function methods.get_path(teamID, params)
 end
 
 function methods.compare_strength(teamID, params)
-	return Strength.Compare(teamID, params, views[teamID].groups, views[teamID].enemyGroups)
+	local view = views[teamID]
+	return Strength.Compare(teamID, params, view.groups, view.enemyGroups, view.sightMap)
 end
 
 ---Gives orders that are the client's own, which count as its actions.
@@ -752,7 +769,9 @@ end
 ---@param frame integer
 local function steerFights(view, frame)
 	view.combatMicro:steer(function(unitID)
-		return view.groups:isScripted(unitID)
+		return view.groups:getScriptGroup(unitID) ~= nil
+	end, function(unitID)
+		return view.groups:standsFast(unitID)
 	end, frame)
 end
 
@@ -796,6 +815,7 @@ local function recordNews(view, frame)
 		end
 	end
 	view.groups:tick()
+	view.pace:keep(view.groups:getMarches(), view.enemyGroups:getVisible(), frame)
 	recordNewlyIdle(view)
 	recordBlockedFactories(view, frame)
 end
@@ -817,6 +837,7 @@ end
 ---@param frame integer
 local function follow(view, frame)
 	try(view, view.enemyGroups.look, view.enemyGroups, frame)
+	try(view, view.sightMap.look, view.sightMap, frame)
 	try(view, recordNews, view, frame)
 	try(view, recordThreats, view, frame)
 	try(view, recordLosses, view, frame)

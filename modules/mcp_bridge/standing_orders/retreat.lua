@@ -62,7 +62,12 @@ function Retreat.tick(troops, order)
 			if Troops.NeedsSending(troops, member, ARRIVED_RADIUS, order.x, order.z) then
 				leaving[#leaving + 1] = member
 			end
-		elseif not member.retreat and fraction < order.below and Troops.GetType(unitID).isMobile then
+		elseif
+			not member.retreat
+			and fraction < order.below
+			and Troops.GetType(unitID).isMobile
+			and not troops.isCommitted(unitID)
+		then
 			member.retreat, member.direct = "away", nil
 			leaving[#leaving + 1] = member
 			local x, _, z = Spring.GetUnitPosition(unitID)

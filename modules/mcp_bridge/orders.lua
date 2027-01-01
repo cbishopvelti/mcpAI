@@ -258,6 +258,24 @@ local COMMANDS = {
 	priority = { id = GameCMD.PRIORITY, read = readPriority, isState = true, suits = hasPriority },
 }
 
+-- What an order may ask for beyond the command, and the commands that take it.
+local MANNERS = {
+	together = { move = true, fight = true },
+	commit = { move = true, fight = true, attack = true },
+}
+
+---@param order table
+---@return string? err
+local function checkManners(order)
+	for name, commands in pairs(MANNERS) do
+		if order[name] ~= nil and type(order[name]) ~= "boolean" then
+			return name .. " must be true or false"
+		elseif order[name] and not commands[order.command] then
+			return name .. " goes with " .. table.concat(table.sortedKeys(commands), ", ") .. " only"
+		end
+	end
+end
+
 ---@param teamID TeamID
 ---@param unitIDs UnitID[]
 ---@param commandID integer
@@ -572,7 +590,7 @@ end
 
 ---@return integer? unitCount
 ---@return string? err
----@return { launch: table?, places: integer[][]?, cannot_reach: UnitID[]?, resumed: UnitID[]? }? details
+---@return { launch: table?, places: integer[][]?, cannot_reach: UnitID[]?, resumed: UnitID[]?, given: table? }? details
 local function giveToUnits(teamID, order, unitIDs)
 	if order.command == "stop" then
 		return giveStop(teamID, order, unitIDs)
@@ -604,7 +622,14 @@ local function giveToUnits(teamID, order, unitIDs)
 		BuildSites.Forget(unitIDs, order.finish_first)
 	end
 	send(teamID, unitIDs, command.id, params, options)
-	return #unitIDs, nil, { launch = describeLaunch(teamID, order, unitIDs, params) }
+	local given = {
+		commandID = command.id,
+		params = params,
+		isQueued = order.queue == true,
+		isTogether = order.together == true,
+		isCommitted = order.commit == true,
+	}
+	return #unitIDs, nil, { launch = describeLaunch(teamID, order, unitIDs, params), given = given }
 end
 
 -- With these a unit goes all the way. For the others it stops where its tools or weapons reach the target.
@@ -696,12 +721,16 @@ local function giveOrder(teamID, order, groups, isKnownSite, routes)
 	elseif order.flee ~= nil and (order.command ~= "reclaim" or type(order.flee) ~= "boolean") then
 		return { ok = false, error = "flee is true or false, and only for reclaim" }
 	end
+	local mannersErr = checkManners(order)
+	if mannersErr then
+		return { ok = false, error = mannersErr }
+	end
 	local unitIDs, skipped, retreating
 	if order.group ~= nil then
 		if order.unit_ids ~= nil then
 			return { ok = false, error = "Give group or unit_ids, not both" }
 		end
-		unitIDs, retreating = groups:getOrderable(order.group)
+		unitIDs, retreating = groups:getOrderable(order.group, order.commit)
 		if not unitIDs then
 			return { ok = false, error = retreating }
 		end
@@ -730,6 +759,7 @@ local function giveOrder(teamID, order, groups, isKnownSite, routes)
 			Flight.Watch(teamID, unitIDs)
 		end
 		keptBack = findKeptBack(order, details and details.places, unitIDs, groups)
+		groups:onOrder(unitIDs, details and details.given or { isQueued = order.queue == true })
 		interrupted = groups:onDirectOrder(unitIDs, false)
 		interrupted = interrupted[1] and interrupted or nil
 	end

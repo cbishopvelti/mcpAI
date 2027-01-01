@@ -48,6 +48,8 @@ MCP client  <-- stdio -->  server  ---- TCP, 127.0.0.1 -->  widget (LuaUI)  <-->
 | `lobby/scripts_window.lua` | The lobby's window for the library |
 | `idle_units.lua` | What units do that have run out of orders |
 | `combat_micro.lua` | Steers units in a fight |
+| `errands.lua` | Which units are still on an order to go `together`, or to `commit` |
+| `pace.lua` | Has units that go together arrive together |
 | `scripts/runner.lua` | The scripts that a client writes: what they may call, and when they run |
 | `scripts/sandbox.lua` | Runs one script, cut off from the rest of the game |
 | `order_names.lua` | What a unit is doing, in the names of `give_orders` |
@@ -77,6 +79,7 @@ MCP client  <-- stdio -->  server  ---- TCP, 127.0.0.1 -->  widget (LuaUI)  <-->
 | `enemy_groups.lua` | Follows the enemies in sight or on radar, for `enemy_groups` of `get_summary` |
 | `commander_watch.lua` | Notices enemies that come for a commander |
 | `strength.lua` | `compare_strength` |
+| `sight_map.lua` | When the team last saw each part of the map, for that |
 | `turrets.lua` | Keeps construction turrets at work |
 | `factory_exits.lua` | Finds factories with a unit that does not get out |
 | `updates.lua` | When an update is sent, and the events it carries |
@@ -297,7 +300,7 @@ in their reach. For the player's own team the game's widget does that, unless th
 | `get_map` | | `name`, `width`, `height`, `min_ground`, `max_ground`, `water` (boolean), `wind_min`, `wind_max`, `tidal`, `start_position` (`x`, `z`), `metal_map` (true where metal is everywhere, and `metal_spots` is empty), `metal_spots` and `geo_spots` (each `[x, z]` pairs under `free`, `own`, `ally` or `enemy`, by who holds the spot, a remembered enemy building included; an empty one is absent), `reach`, as [below](#reach) |
 | `get_overview` | | `cell` (elmos), `terrain` and `enemies`, as [below](#the-overview) |
 | `get_path` | `unit_id` (own), `x`, `z` | `reachable`, `length` (elmos), `seconds` at full speed, `waypoints` (up to 6 `[x, z]`, the last where the path ends, which is short of `x`, `z` when that is not reachable), `guns` and `troops` (each `{name: count}`), the known enemies that can fire at the unit on the way, as [below](#dangers-on-the-way), `unseen` (0 to 1, the share of the way that the team does not see now, absent when it sees all). Only `reachable` when no path was found. Aircraft fly straight |
-| `compare_strength` | `x`, `z`, `radius` (default 1000, max 5000), `group` or `unit_ids` (without both: all armed mobile units of the team, without builders) | `yours` and `enemy` (each `units` as `{name: count}`, `metal`, `range`, the longest), `advantage`, `in_sight` (whether the team sees the place now), `warning` (absent without a reason for one), as [below](#comparing-strength) |
+| `compare_strength` | `x`, `z`, `radius` (default 1000, max 5000), `group` or `unit_ids` (without both: all armed mobile units of the team, without builders) | `yours` and `enemy` (each `units` as `{name: count}`, `metal`, `range`, the longest), `advantage`, `at_best` (absent unless the place is badly scouted), `scouted` (0 to 1), `warning` (absent without a reason for one), as [below](#comparing-strength) |
 | `list_teams` | | `teams`: `team_id`, `ally_team_id`, `relation` (`self`, `ally`, `enemy`), `faction`, `is_ai`, `dead`, `name` |
 | `list_units` | `scope` (`own`, `ally`, `enemy`; default `own`), `kind` (`builder`, `factory`, `combat`, `building`, `economy`), `name`, `x`, `z`, `radius`, `detail` (`areas`, `ids`, `units`; default `areas`), `limit` (of areas or units; default 100, max 500) | `areas` or `units`, as [below](#lists-of-units); `total` (units), `truncated` |
 | `get_unit` | `unit_id` | A row of `units` plus `title`, `max_health`, `orders` (`command`, target or position), `build_options` (names), `fire_state`, `move_state`, `repeat`, `priority` (absent when normal), `missiles`, as far as the team may see |
@@ -362,10 +365,12 @@ An order is `{"unit_ids": [..], "command": "..", "queue": false}` plus the field
 can stand in place of `unit_ids`. `queue: true`
 appends to the queue; otherwise the order replaces it. As in the game, queueing an order the unit already has cancels
 that order. `finish_first: true` replaces the queue too, but the units first finish the building that they are at. Units that are dead or not the team's are skipped, and the order fails only when no other is left.
+`commit: true` in a `move`, `fight` or `attack` means that units go through with it: until they have carried it out they do not
+[fall back](#units-in-a-fight), and `withdraw`, `retreat` and `avoid_guns` leave them alone, also when the group withdraws at that moment.
 
 | `command` | Fields |
 | --- | --- |
-| `move`, `fight`, `patrol` | `x`, `z` |
+| `move`, `fight`, `patrol` | `x`, `z`. `move` and `fight` take `together` (default false): see [Arriving together](#arriving-together) |
 | `attack` | `target_id`, or `x`, `z` |
 | `guard`, `load`, `capture` | `target_id` |
 | `repair` | `target_id`, or `x`, `z`, `radius` |
@@ -495,7 +500,14 @@ it remembers, and those further away whose guns reach the place. An army that we
 seen, unless the team now sees that place without it. Each dot on radar counts as the average armed enemy unit that the team saw in the
 last 5 minutes, or as the average of the team's own units when it saw none, also in `metal`. As many dots as remembered units
 are taken to be those. Dots that stand still count too, although they may be harmless buildings. When at least half of the
-enemies are dots, or when the team neither sees the place nor knows of an enemy there, `warning` says so.
+enemies are dots, `warning` says so.
+
+`scouted` is the share of the area that the team has had in sight or on radar lately. What it saw in the last 20 seconds counts in full, and
+then less and less, until it counts for nothing after 2 minutes. Below 0.9, `advantage` allows for an army that stands there unseen, and
+`at_best` is what it would be without one. The enemy is taken to have mobile units worth as much as all of the team's, or as those that
+the team saw in the last 5 minutes when these are worth more. What is known to be at the place, or seen elsewhere now, is taken off,
+and the rest counts times the share that was not scouted. It is a caution and no estimate: for a small raid on an outlying extractor the truth is
+mostly near `at_best`. `withdraw`, `heavy_losses` and the standing orders that attack go on counting known enemies only.
 
 `advantage` is the team's power divided by the enemy's, up to 100, and absent when no known enemy there can hurt the units. The power
 of a side is its health times its damage per second against the other side, since twice as many units last twice as long and do twice
@@ -615,6 +627,25 @@ that follow them lose all their metal and the fight; with this they keep 79% aft
 turrets, which the Rocketeers then attack. Four Wolverines that shell 8 Thuds with a `defend` order of radius 300 were all destroyed
 in 4 of 5 tries, and before that in none of 4. It took at most 1 ms a frame on average with 120 units on each side.
 
+### Arriving together
+
+Units each go at their own speed, so the fast ones of an attack die before the slow ones are there. With `together`, and in
+`attack_when_gathered` unless told otherwise, all of them go as fast as the slowest. Those who are ahead of the middle by more
+than half the room that the group takes when it gathers go at half that speed, and those as far behind go as fast as they can. A
+unit more than 1500 elmos from the middle does not hold up the others. Aircraft fly at their own speed.
+
+Once one of the units has an armed enemy within its range and 200 elmos, all fight at their own speed, until 4 seconds after none has. With
+`queue`, several such orders behind one another are one march. Units stay slow for 5 seconds at most once the client is gone.
+
+Measured in engine 2026.09.03 on flat ground. 3 Fatboys, 8 Stouts and 12 Blitzes `fight` their way over 5500 elmos to enemies
+who stand there. They won all of these, with so many of the 23 units left:
+
+| Enemy | Without it | With it |
+| --- | --- | --- |
+| 14 Brutes, 4 Guards | 3, 3, 3, 3 | 10, 9, 10, 9 |
+| 22 Brutes, 6 Guards | 3, 3, 3 | 5, 7, 4 |
+| 20 Thugs, 10 Aggravators, 2 Wardens | 3, 3, 3 | 9, 12, 10 |
+
 ### Groups and standing orders
 
 An LLM takes many seconds for each step, so it leaves to the game what must happen at once. It names a group of its
@@ -626,8 +657,8 @@ has one kind:
 | --- | --- | --- |
 | `retreat` | `x`, `z`, `below` (default 0.3), `until` (default 0.9) | A member whose health falls under `below` moves to the place, and rejoins the others at `until` |
 | `withdraw` | `x`, `z`, `below` (default 0.7) | All members go to the place together when their `advantage` stays below `below` for two looks, of which it takes three a second, over the enemies within 1500 elmos of the member that is nearest to one. It looks once an enemy army is within 1200 elmos, or a turret within 200 of its range, so mostly before the first shot. Members then stand by until 80% are there. `attack_when_gathered` and `defend` send the group to no fight with less than 1.25 times `below`. `outmatched` tells of both |
-| `attack_when_gathered` | `count`, `x`, `z`, `target_x`, `target_z`, `repeat` (default false) | The members gather. Once `count` are there, all of these fight their way to the target. Ends then, unless it repeats |
-| `defend` | `x`, `z`, `radius` (max 5000), `help_radius` | The members wait at the place, and fight visible enemies within the radius. When something that moves on the ground hits the team from up to 1500 elmos further out, they go after it, unless the enemies there are worth more than 1.5 times their metal. With `help_radius`, they also go to a constructor or commander of the team that an enemy hits within that distance of the place. Of several such groups the nearest goes |
+| `attack_when_gathered` | `count`, `x`, `z`, `target_x`, `target_z`, `repeat` (default false), `together` (default true), `commit` (default false) | The members gather. Once `count` are there, all of these fight their way to the target, at the [pace of the slowest](#arriving-together). With `commit`, nothing calls them off then. Ends then, unless it repeats |
+| `defend` | `x`, `z`, `radius` (max 5000), `help_radius`, `strict` (default false) | The members wait at the place, and fight visible enemies within the radius. When something that moves on the ground hits the team from up to 1500 elmos further out, they go after it, unless the enemies there are worth more than 1.5 times their metal. With `help_radius`, they also go to a constructor or commander of the team that an enemy hits within that distance of the place. Of several such groups the nearest goes. With `strict`, members do none of this, and turn back as soon as they are outside the radius. They don't fall back from enemies that outrange them either, so artillery can shell them unanswered |
 | `scout` | `x`, `z`, `radius` (all three left out: the whole map), `every` (30 to 3600 seconds, default 120) | Each member goes to the nearest place that was out of sight for that long and that no other goes to, and home when none is left. Where a scout is lost, none goes for 5 minutes |
 | `avoid_guns` | `min_range` (default 800, max 2500) | Members that do not fly stop 150 elmos before the reach of a known enemy defence with at least that range, and wait where they last were safe. Guns that reach further than 2500 are ignored, because they reach most of the map |
 | `stay_within` | `x`, `z`, `radius` | Members that leave the area are sent back to just inside it, whatever took them out |
@@ -650,6 +681,7 @@ Who goes first:
 - `withdraw` goes before the client's direct orders, because these are often older than what the group has run into, but not before a person's. An
   order to the `group` fails while it withdraws. One by `unit_ids` goes ahead, and `withdraw` leaves these units alone until they have carried it out.
 - An order to a `group` leaves out the members that are retreating.
+- An order with `commit` goes before all standing orders but `stay_within`.
 - `avoid_guns` lets a client's `fight` or `attack` go ahead when it leads to a place within the gun's reach, and stops
   all else. A unit that carries out a person's order is left alone.
 - `stay_within` turns back a unit with a direct order of the client too, and a script's, but not one with a person's order

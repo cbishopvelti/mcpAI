@@ -137,7 +137,20 @@ The characters:
       "yours": { "units": { "armham": 12 }, "metal": 1560, "range": 380 },
       "enemy": { "units": { "corak": 20 }, "metal": 860, "range": 215 },
       "advantage": 5.76,
-      "in_sight": true
+      "scouted": 1
+    }
+    ```
+
+??? example "Result for a base that was hardly scouted"
+
+    ```json
+    {
+      "yours": { "units": { "armstump": 10 }, "metal": 2250, "range": 350 },
+      "enemy": { "units": { "corllt": 2 }, "metal": 180, "range": 435 },
+      "advantage": 1.15,
+      "at_best": 28.02,
+      "scouted": 0.41,
+      "warning": "You have seen 41% of this place lately. advantage takes an army worth 1330 metal to stand there unseen, and at_best only what you know of. Scout before you attack"
     }
     ```
 

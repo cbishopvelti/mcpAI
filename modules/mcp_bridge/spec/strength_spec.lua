@@ -10,6 +10,7 @@ describe("MCP bridge strength", function()
 	local contacts ---@type table[]
 	local remembered ---@type table[] mobile enemies out of sight
 	local isSeen ---@type boolean
+	local scouted ---@type number share of the place
 	local enemies = {
 		getVisible = function()
 			return contacts
@@ -29,6 +30,7 @@ describe("MCP bridge strength", function()
 
 	before_each(function()
 		units, memories, contacts, remembered, isSeen = {}, {}, {}, {}, false
+		scouted = 1
 		local damages = { [TANK] = { 100, 0 }, [RAIDER] = { 100, 0 }, [TOWER] = { 100, 0 }, [SOLAR] = { 0, 0 } }
 		damages[FIGHTER] = { 0, 50 }
 		local ranges = { [TANK] = 400, [RAIDER] = 200, [TOWER] = 800, [SOLAR] = 0, [FIGHTER] = 0 }
@@ -130,7 +132,11 @@ describe("MCP bridge strength", function()
 	local function compare(params)
 		params = params or {}
 		params.x, params.z = params.x or 5000, params.z or 5000
-		return Strength.Compare(MY_TEAM, params, groups, enemies)
+		return Strength.Compare(MY_TEAM, params, groups, enemies, {
+			getShare = function()
+				return scouted
+			end,
+		})
 	end
 
 	it("grows with the square of the numbers, and counts the damage taken", function()
@@ -140,7 +146,7 @@ describe("MCP bridge strength", function()
 			yours = { units = { tank = 4 }, metal = 800, range = 400 },
 			enemy = { units = { tank = 2 }, metal = 400, range = 400 },
 			advantage = 4,
-			in_sight = false,
+			scouted = 1,
 		}, compare())
 		units = {}
 		addOwn(4, TANK, 250)
@@ -193,12 +199,37 @@ describe("MCP bridge strength", function()
 
 	it("warns of a place that nobody sees, and not when most enemies there are known", function()
 		addOwn(4, TANK)
-		assert.matches("do not see this place", compare().warning)
-		isSeen = true
+		scouted = 0
+		assert.matches("seen 0%% of this place", compare().warning)
+		scouted = 1
 		assert.is_nil(compare().warning)
 		addEnemies(3, TANK)
 		addEnemies(1, nil)
 		assert.is_nil(compare().warning)
+	end)
+
+	it("allows for an army as large as the team's in a place that it has not seen lately", function()
+		addOwn(4, TANK)
+		addEnemies(1, TOWER)
+		assert.equal(8, compare().advantage)
+		assert.is_nil(compare().at_best)
+
+		scouted = 0
+		local result = compare({ unit_ids = { 1, 2 } })
+		assert.equal(2, result.at_best)
+		assert.equal(0.09, result.advantage) -- 2 tanks against 4 and a tower
+		assert.equal(0, result.scouted)
+		assert.same({ tower = 1 }, result.enemy.units)
+		assert.matches("an army worth 800 metal", result.warning)
+
+		scouted = 0.5
+		assert.matches("an army worth 400 metal", compare().warning)
+		-- what the team sees elsewhere, or knows at the place, is not hidden there
+		addEnemies(1, TANK, 9000)
+		addEnemies(1, TANK)
+		assert.matches("an army worth 200 metal", compare().warning)
+		addEnemies(9, TANK, 9000)
+		assert.is_nil(compare().at_best)
 	end)
 
 	it("knows a dot at the place of a building that it remembers", function()

@@ -46,7 +46,7 @@ function Withdraw.stop(troops, order)
 end
 
 ---The members that go with the group: not those that retreat, nor those that a person ordered, nor those that the client
----ordered away from a withdrawal.
+---ordered away from a withdrawal, or to go through with an attack.
 ---@param troops McpTroops
 ---@return McpGroupMember[]
 local function getFollowers(troops)
@@ -54,6 +54,7 @@ local function getFollowers(troops)
 		return not member.retreat
 			and member.withdraw ~= "overruled"
 			and not (member.direct and member.direct.isByPerson)
+			and not troops.isCommitted(member.unitID)
 			and Troops.GetType(member.unitID).isMobile
 	end)
 end

@@ -42,6 +42,7 @@ describe("MCP bridge orders", function()
 	local freeFrom ---@type integer nothing can be built west of it
 	local groups ---@type table
 	local directlyOrdered ---@type integer[]
+	local followed ---@type table[] what the groups heard of each order
 	local interrupted ---@type string[] groups
 	local missileState ---@type table
 	local boundTo ---@type table<integer, number> how far east units may go
@@ -55,6 +56,7 @@ describe("MCP bridge orders", function()
 	before_each(function()
 		given, blocked, frame, queue, isBuilding = {}, false, 100, {}, false
 		directlyOrdered, interrupted, freeFrom = {}, {}, 0
+		followed = {}
 		isCutOff, teamRules, boundTo = {}, {}, {}
 		checked, fleeing = {}, {}
 		groups = {
@@ -66,6 +68,9 @@ describe("MCP bridge orders", function()
 			end,
 			mayGo = function(_, unitID, x, _, margin)
 				return x <= (boundTo[unitID] or math.huge) + (margin or 0)
+			end,
+			onOrder = function(_, unitIDs, order)
+				followed[#followed + 1] = { unitIDs, order.isTogether, order.isCommitted }
 			end,
 			onDirectOrder = function(_, unitIDs)
 				table.append(directlyOrdered, unitIDs)
@@ -467,6 +472,22 @@ describe("MCP bridge orders", function()
 			assert.is_false(give(order).ok)
 		end)
 	end)
+
+	it(
+		"passes on that units are to go together, or to go through with it, and refuses it where it means nothing",
+		function()
+			local order = { unit_ids = { 13 }, command = "fight", x = 1, z = 1, together = true }
+			give(order)
+			order.command, order.together, order.commit = "attack", nil, true
+			give(order)
+			give({ unit_ids = { 13 }, command = "stop" })
+			assert.same({ { { 13 }, true, false }, { { 13 }, false, true }, { { 13 } } }, followed)
+			order.together = true
+			assert.matches("together goes with fight, move only", give(order).error)
+			order.together, order.commit = nil, 1
+			assert.matches("commit must be true or false", give(order).error)
+		end
+	)
 
 	it("tells which units will be turned back before they get there", function()
 		boundTo[13] = 500
