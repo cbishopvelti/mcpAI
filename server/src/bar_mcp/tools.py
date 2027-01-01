@@ -32,6 +32,7 @@ EventName = Literal[
     "enemy_destroyed",
     "resource_low",
     "resource_full",
+    "metal_piling_up",
     "standing_order_fired",
     "standing_order_ended",
     "group_empty",
@@ -96,6 +97,7 @@ class GetSummary(Params):
     at `last_seen`, in game seconds like `time`. They are likely still around.
     `lost_extractors` has the `[x, z]` of extractors that you lost and no builder is on its way to:
     put those that are `free` up again, and drive the enemy from the others first.
+    `paused_factories` start nothing more until you order `wait` with `enabled: false`.
     """
 
 
@@ -648,7 +650,7 @@ class SetUpdates(Params):
     micro_seconds: Annotated[
         float | None,
         Field(ge=0, le=300, description="For so many game seconds, updates come 1 second after an event, and every 5 seconds "
-              "without one. Then it ends by itself. 0 ends it now"),
+              "without one. A fight that you know of comes as one `fight` event every 5 seconds. Then it ends by itself. 0 ends it now"),
     ] = None
 
     interval_seconds: Annotated[
@@ -662,7 +664,7 @@ class SetUpdates(Params):
         Field(
             description="Events that send an update at once; the others wait for the next one. Replaces the list, "
             "which starts as game_start, game_over, under_attack, commander_threatened, fell_back, heavy_losses, outmatched, unit_idle, army_idle, unit_destroyed, factory_blocked, "
-            "standing_order_ended, group_empty, and the script, missile and nuke events"
+            "metal_piling_up, standing_order_ended, group_empty, and the script, missile and nuke events"
         ),
     ] = None
 
@@ -724,6 +726,8 @@ class WaitForUpdate(Params):
     `distance`, or that it is losing health below half. Move it to your defences at once, or bring help.
     unit_idle and army_idle name units that have carried out all their orders. Until yours come, builders help others and
     armed units answer attacks near them.
+    fight comes with `micro_seconds`, and sums up a fight since game second `since`: `metal_lost` with your units that died there, `metal_killed`
+    with the enemies, and how it stands now: your `advantage` over the `enemies` there. Below 0.7, pull back.
     fell_back means that `count` units at `x`, `z` were losing to an `enemy` that shoots further and keeps away. They
     have gone to `to_x`, `to_z`. Answer with something faster or of longer range, or stay by your turrets.
     heavy_losses means that a group, or the units in `unit_ids`, has lost the share `lost` of its value in this fight. It comes at each
@@ -731,9 +735,12 @@ class WaitForUpdate(Params):
     outmatched means that the standing order withdraw took a group back (`withdrew`), or keeps it from an attack at
     `x`, `z` (`held`). Bring more, or something else, before you send it again.
     An under_attack or unit_destroyed event names the `attackers` that you can identify. `unknown_attacker`
-    has where the shots of others came from, such as `{"NE": 600}`: from the north-east, and from at least 600 elmos away,
-    since you see no enemy nearer. Scout there, or answer with what has a longer range. A factory_blocked event means
+    has where the shots of others came from, such as `{"NE plasma": 600}`: plasma from the north-east, and from at least 600
+    elmos away, since you see no enemy nearer. Scout there, or answer with what has a longer range. A factory_blocked event means
     that `blocked_by`, a new unit, cannot leave the factory: move it, or reclaim the building in its way.
+    metal_piling_up means that much metal lies unspent, and what it `lacks`. For build_power, use idle builders, add construction
+    turrets by your factory, more constructors or another factory. For factory_orders, give your idle factories work. For
+    energy, build that first.
     missile_ready, missile_launched and missile_result are about your own nukes and other missiles. A result is `landed`,
     with what you saw it destroy, or `intercepted`: an anti-nuke covers that target, so do not just send another.
     enemy_nuke_launched does not say where the nuke goes.

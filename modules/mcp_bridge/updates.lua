@@ -22,6 +22,7 @@ local EVENT_NAMES = {
 	enemy_destroyed = true,
 	resource_low = true,
 	resource_full = true,
+	metal_piling_up = true,
 	standing_order_fired = true,
 	standing_order_ended = true,
 	group_empty = true,
@@ -53,6 +54,9 @@ local FIGHT_SECONDS = 30 -- without a hit, after which the next one is a new fig
 -- While the client steers a fight itself
 local MICRO_INTERVAL, MICRO_GAP = 5, 1 -- seconds
 local MAX_MICRO_SECONDS = 300
+-- In a fight that the client knows of, these become one `fight` with each update. Only the first hits are news at once.
+local TALLIED = { under_attack = true, unit_destroyed = true, enemy_destroyed = true }
+local KILL_RADIUS = 1500 -- elmos, as those who fight from afar die far from whom they hit
 
 local UNTIL_ORDERED = { unit_idle = true, army_idle = true } -- no news once the unit has orders again
 
@@ -70,6 +74,22 @@ local LIMITS = {
 	min_gap_seconds = { min = 1, max = 120 },
 }
 
+---@class McpFight
+---@field x number of the last hit on the team
+---@field z number
+---@field frame integer of that hit
+---@field isAlarmed boolean? whether its first hit was news
+---@field isTold boolean? whether the client has that news
+---@field tally McpFightTally? since the last update
+
+---@class McpFightTally
+---@field frame integer of the first thing in it
+---@field metalLost number
+---@field metalKilled number
+---@field lost table<string, integer>
+---@field killed table<string, integer>
+---@field unknown_attacker table<string, number>|true|nil
+
 ---@class McpUpdates
 ---@field private callbacks McpUpdatesCallbacks
 ---@field private settings { interval_seconds: number, min_gap_seconds: number, wake_on: string[] }
@@ -81,7 +101,7 @@ local LIMITS = {
 ---@field private wakePending boolean
 ---@field private isUrgent boolean
 ---@field private lastSentFrame integer
----@field private fights { x: number, z: number, frame: integer }[] with the frame of the last hit
+---@field private fights McpFight[]
 ---@field private microUntil integer frame
 ---@field private resourceStates table<string, "low"|"full"|nil>
 local Updates = {}
@@ -90,6 +110,7 @@ Updates.__index = Updates
 ---@class McpUpdatesCallbacks
 ---@field getSummary fun(): table
 ---@field isIdle fun(unitID: UnitID): boolean
+---@field assessFight fun(x: number, z: number): McpOdds how a fight at the place goes for the team
 ---@field send fun(message: table)
 ---@field getOpening fun(): table? what the client needs for its first orders
 
@@ -118,6 +139,7 @@ function Updates.new(callbacks)
 			"army_idle",
 			"unit_destroyed",
 			"factory_blocked",
+			"metal_piling_up",
 			"standing_order_ended",
 			"group_empty",
 			"script_message",
@@ -140,6 +162,9 @@ function Updates:clear()
 	self.dropped = 0
 	self.wakePending = false
 	self.isUrgent = false
+	for _, fight in ipairs(self.fights) do
+		fight.tally = nil
+	end
 end
 
 ---@param frame integer
@@ -221,7 +246,8 @@ local function addAttacker(event, attacker)
 	if not attacker.unit_id then
 		local unknown = type(event.unknown_attacker) == "table" and event.unknown_attacker or {}
 		if attacker.direction then
-			unknown[attacker.direction] = math.max(unknown[attacker.direction] or 0, attacker.min_range)
+			local key = attacker.direction .. (attacker.weapon and " " .. attacker.weapon or "")
+			unknown[key] = math.max(unknown[key] or 0, attacker.min_range)
 		end
 		event.unknown_attacker = next(unknown) and unknown or true
 		return
@@ -240,20 +266,117 @@ end
 ---@private
 ---@param x number
 ---@param z number
+---@param radius number
 ---@param frame integer
----@return boolean isNew whether this hit begins a fight
-function Updates:noteFight(x, z, frame)
+---@return McpFight? nearest that still goes on
+function Updates:findFight(x, z, radius, frame)
+	local nearest
+	local least = radius ^ 2
 	for i = #self.fights, 1, -1 do
 		local fight = self.fights[i]
+		local distance = (fight.x - x) ^ 2 + (fight.z - z) ^ 2
 		if frame - fight.frame > FIGHT_SECONDS * Game.gameSpeed then
 			table.remove(self.fights, i)
-		elseif (fight.x - x) ^ 2 + (fight.z - z) ^ 2 <= FIGHT_RADIUS ^ 2 then
-			fight.x, fight.z, fight.frame = x, z, frame -- it may move
-			return false
+		elseif distance <= least then
+			nearest, least = fight, distance
 		end
 	end
-	self.fights[#self.fights + 1] = { x = x, z = z, frame = frame }
+	return nearest
+end
+
+---@private
+---@param x number
+---@param z number
+---@param frame integer
+---@return McpFight
+function Updates:beginFight(x, z, frame)
+	local fight = { x = x, z = z, frame = frame }
+	self.fights[#self.fights + 1] = fight
+	return fight
+end
+
+---@private
+---@param x number
+---@param z number
+---@param frame integer
+---@return McpFight
+function Updates:noteHit(x, z, frame)
+	local fight = self:findFight(x, z, FIGHT_RADIUS, frame) or self:beginFight(x, z, frame)
+	fight.x, fight.z, fight.frame = x, z, frame -- it may move
+	return fight
+end
+
+---While the client steers a fight, adds what happens in it to a tally in place of an event.
+---@private
+---@param event table
+---@param frame integer
+---@param metal number? of the unit that was destroyed
+---@return boolean isTallied
+function Updates:tally(event, frame, metal)
+	local name, x, z = event.event, event.x, event.z
+	if frame >= self.microUntil or not TALLIED[name] or not x or not z then
+		return false
+	end
+	local isKill = name == "enemy_destroyed"
+	if isKill and not metal then
+		return false -- the enemy removed it itself
+	end
+	local fight = self:findFight(x, z, isKill and KILL_RADIUS or FIGHT_RADIUS, frame)
+	if not isKill and self.wakes[name] and not (fight and fight.isTold) then
+		return false
+	end
+	fight = fight or self:beginFight(x, z, frame)
+	if not isKill then
+		fight.x, fight.z, fight.frame = x, z, frame
+	end
+	local tally = fight.tally or { frame = frame, metalLost = 0.0, metalKilled = 0.0, lost = {}, killed = {} }
+	fight.tally = tally
+	if isKill then
+		tally.metalKilled = tally.metalKilled + metal
+		tally.killed[event.name] = (tally.killed[event.name] or 0) + 1
+	elseif name == "unit_destroyed" then
+		tally.metalLost = tally.metalLost + (metal or 0)
+		tally.lost[event.name] = (tally.lost[event.name] or 0) + 1
+	end
+	if event.attacker and not event.attacker.unit_id then
+		addAttacker(tally, event.attacker)
+	end
 	return true
+end
+
+---@private
+---@return boolean
+function Updates:hasTally()
+	for _, fight in ipairs(self.fights) do
+		if fight.tally then
+			return true
+		end
+	end
+	return false
+end
+
+---@private
+---@param fight McpFight
+---@param frame integer
+---@return table event
+function Updates:describeFight(fight, frame)
+	local tally = fight.tally --[[@as McpFightTally]]
+	local odds = self.callbacks.assessFight(fight.x, fight.z)
+	return {
+		event = "fight",
+		frame = frame,
+		time = math.floor(frame / Game.gameSpeed),
+		since = math.floor(tally.frame / Game.gameSpeed),
+		x = fight.x,
+		z = fight.z,
+		metal_lost = math.floor(tally.metalLost + 0.5),
+		metal_killed = math.floor(tally.metalKilled + 0.5),
+		lost = next(tally.lost) and tally.lost or nil,
+		killed = next(tally.killed) and tally.killed or nil,
+		unknown_attacker = tally.unknown_attacker,
+		advantage = odds.advantage,
+		enemies = next(odds.enemies) and odds.enemies or nil,
+	}
 end
 
 ---@private
@@ -266,7 +389,12 @@ function Updates:raiseAlarm(event, x, z, frame)
 		return
 	end
 	local isWorthIt = not self.minor[event] or event.count >= MINOR_HITS
-	if isWorthIt and self:noteFight(x, z, frame) then
+	if not isWorthIt then
+		return
+	end
+	local fight = self:noteHit(x, z, frame)
+	if not fight.isAlarmed then
+		fight.isAlarmed = true
 		self:hurry()
 	end
 end
@@ -275,7 +403,11 @@ end
 --- `attacker` for `attackers`
 ---@param frame integer
 ---@param isMinor boolean? for an attack on a building that matters little
-function Updates:record(event, frame, isMinor)
+---@param metal number? that a destroyed unit was worth; nil for an enemy that was not killed
+function Updates:record(event, frame, isMinor, metal)
+	if self:tally(event, frame, metal) then
+		return
+	end
 	if self.wakes[event.event] then
 		self.wakePending = true
 		self.isUrgent = self.isUrgent or URGENT[event.event] or false
@@ -366,6 +498,12 @@ function Updates:send(reason, frame)
 			events[#events + 1] = event
 		end
 	end
+	for _, fight in ipairs(self.fights) do
+		if fight.tally then
+			events[#events + 1] = self:describeFight(fight, frame)
+		end
+		fight.isTold = fight.isAlarmed
+	end
 	self.callbacks.send({
 		type = "update",
 		reason = reason,
@@ -405,6 +543,8 @@ function Updates:tick(frame)
 	local interval, gap = self.settings.interval_seconds, self.settings.min_gap_seconds
 	if frame < self.microUntil then
 		interval, gap = math.min(interval, MICRO_INTERVAL), math.min(gap, MICRO_GAP)
+	elseif self:hasTally() then
+		interval = math.min(interval, MICRO_INTERVAL) -- the last one
 	end
 	if self.wakePending and (self.isUrgent or elapsed >= gap) then
 		self.wakePending = self:hasWakingEvent()

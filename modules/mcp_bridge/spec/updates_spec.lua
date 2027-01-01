@@ -20,6 +20,9 @@ describe("MCP bridge updates", function()
 			getOpening = function()
 				return { spots = 3 }
 			end,
+			assessFight = function(x)
+				return { advantage = x == 10 and 1.5 or nil, enemies = x == 10 and { corak = 2 } or {} }
+			end,
 			send = function(message)
 				sent[#sent + 1] = message
 			end,
@@ -140,7 +143,8 @@ describe("MCP bridge updates", function()
 		runTo(30)
 		assert.is_nil(updates:setMicro(10, 30 * SECOND))
 		hit(10, 31)
-		hit(10, 32)
+		updates:record({ event = "group_empty", group = "army" }, 32 * SECOND)
+		runTo(32, 32)
 		assert.equal(3, #sent)
 		runTo(37, 33)
 		assert.equal(4, #sent)
@@ -234,6 +238,112 @@ describe("MCP bridge updates", function()
 		end
 		updates:send("event", 5)
 		assert.same({ N = 450, NE = 600 }, sent[1].events[1].unknown_attacker)
+	end)
+
+	it("tells what unknown attackers shoot with, by direction", function()
+		for i, weapon in ipairs({ "plasma", "plasma", "laser" }) do
+			local attacker = { direction = "N", min_range = 100 * i, weapon = weapon }
+			updates:record({ event = "under_attack", name = "armpw", x = 10, z = 10, attacker = attacker }, i)
+		end
+		updates:send("event", 5)
+		assert.same({ ["N plasma"] = 200, ["N laser"] = 300 }, sent[1].events[1].unknown_attacker)
+	end)
+
+	describe("while the client steers a fight", function()
+		local function record(name, second, fields, metal)
+			local event = { event = name, name = "armpw", x = 10, z = 10 }
+			for key, value in pairs(fields or {}) do
+				event[key] = value
+			end
+			updates:record(event, second * SECOND, false, metal)
+		end
+
+		it("tells of the first hits at once, and then sums the fight up every 5 seconds", function()
+			updates:setMicro(60, 0)
+			record("under_attack", 1)
+			record("under_attack", 1)
+			runTo(1)
+			assert.equal(1, #sent)
+			assert.equal("under_attack", sent[1].events[1].event)
+			assert.equal(2, sent[1].events[1].count)
+			assert.equal(1, #sent[1].events)
+
+			for second = 2, 5 do
+				record("under_attack", second, { attacker = { direction = "N", min_range = 300, weapon = "plasma" } })
+				runTo(second, second)
+			end
+			record("unit_destroyed", 5, {}, 50.4)
+			record("enemy_destroyed", 5, { name = "corak", x = 1000 }, 40)
+			record("enemy_destroyed", 5, { name = "corak", x = 1000 }, 40)
+			assert.equal(1, #sent)
+			runTo(6, 6)
+			assert.equal(2, #sent)
+			assert.same({
+				{
+					event = "fight",
+					frame = 6 * SECOND,
+					time = 6,
+					since = 2,
+					x = 10,
+					z = 10,
+					metal_lost = 50,
+					metal_killed = 80,
+					lost = { armpw = 1 },
+					killed = { corak = 2 },
+					unknown_attacker = { ["N plasma"] = 300 },
+					advantage = 1.5,
+					enemies = { corak = 2 },
+				},
+			}, sent[2].events)
+			runTo(11, 7)
+			assert.same({}, sent[3].events)
+		end)
+
+		it("hears of a new fight elsewhere at once", function()
+			updates:setMicro(60, 0)
+			record("under_attack", 1)
+			runTo(1)
+			record("under_attack", 2)
+			record("under_attack", 2, { x = 5000 })
+			runTo(2, 2)
+			assert.equal(2, #sent)
+			assert.equal(5000, sent[2].events[1].x)
+			assert.equal("fight", sent[2].events[2].event)
+		end)
+
+		it("sums up kills before the first hit, which is still news at once", function()
+			updates:setMicro(60, 0)
+			record("enemy_destroyed", 1, { x = 200 }, 40)
+			runTo(5)
+			assert.equal(40, sent[1].events[1].metal_killed)
+			assert.is_nil(sent[1].events[1].advantage)
+			assert.is_nil(sent[1].events[1].enemies)
+			record("under_attack", 6)
+			runTo(6, 6)
+			assert.equal("under_attack", sent[2].events[1].event)
+		end)
+
+		it("counts no enemy that was not killed", function()
+			updates:setMicro(60, 0)
+			record("enemy_destroyed", 1)
+			runTo(5)
+			assert.equal("enemy_destroyed", sent[1].events[1].event)
+		end)
+
+		it("sends the last sum soon after it is over, and events as before from then on", function()
+			updates:setMicro(3, 0)
+			record("under_attack", 1)
+			runTo(1)
+			record("under_attack", 2)
+			runTo(6, 2)
+			assert.equal(2, #sent)
+			assert.equal("fight", sent[2].events[1].event)
+			record("under_attack", 7)
+			runTo(15, 7)
+			assert.equal(2, #sent)
+			runTo(16, 16)
+			assert.equal("under_attack", sent[3].events[1].event)
+		end)
 	end)
 
 	it("wakes for hits on a minor building only when they go on, or hit something else too", function()

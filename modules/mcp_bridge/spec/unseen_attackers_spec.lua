@@ -7,6 +7,7 @@ describe("MCP unseen attackers", function()
 		positions = { [1] = { 1000, 1000 } }
 		unseen = SpecEnv.include(
 			SpecEnv.new({
+				WeaponDefs = { { type = "Cannon" }, { type = "Melee" } },
 				Spring = {
 					GetUnitPosition = function(unitID)
 						local position = positions[unitID]
@@ -40,6 +41,14 @@ describe("MCP unseen attackers", function()
 			local sector = unseen.GetSector(1, 2)
 			assert.same({ direction = case[3], min_range = case[4] }, unseen.Describe(1, sector, 0))
 		end
+	end)
+
+	it("tells what the shot looks like, where it has a name for that", function()
+		positions[2] = { 2000, 1000 }
+		local sector = unseen.GetSector(1, 2)
+		assert.equal("plasma", unseen.Describe(1, sector, 0, 1).weapon)
+		assert.is_nil(unseen.Describe(1, sector, 0, 2).weapon)
+		assert.is_nil(unseen.Describe(1, sector, 0, -5).weapon)
 	end)
 
 	it("tells nothing of an attacker that is gone", function()
