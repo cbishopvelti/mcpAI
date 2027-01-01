@@ -157,6 +157,7 @@ local EnemyGroups = require("modules/mcp_bridge/enemy_groups")
 local EnemyMemory = require("modules/mcp_bridge/enemy_memory")
 local FactoryExits = require("modules/mcp_bridge/factory_exits")
 local FirstProduction = require("modules/mcp_bridge/first_production")
+local Flight = require("modules/mcp_bridge/flight")
 local Flights = require("modules/mcp_bridge/missile_flights")
 local GameFacts = require("modules/mcp_bridge/game_facts")
 local Groups = require("modules/mcp_bridge/groups")
@@ -344,6 +345,7 @@ local function newView(seat)
 	end
 	if kept then
 		groups:import(kept.groups)
+		Flight.Import(kept.fleers)
 		EnemyMemory.Import(teamID, kept.memories)
 		enemyGroups:import(kept.armies)
 	end
@@ -443,6 +445,7 @@ local function keep(view)
 		state = Snapshot.Encode({
 			version = KEPT_VERSION,
 			groups = view.groups:export(),
+			fleers = Flight.Export(teamID),
 			productions = FirstProduction.Export(teamID),
 			memories = EnemyMemory.Export(teamID),
 			armies = view.enemyGroups:export(),
@@ -510,6 +513,10 @@ function methods.get_summary(teamID)
 	return summary
 end
 
+function methods.get_path(teamID, params)
+	return Queries.get_path(teamID, params, views[teamID].enemyGroups)
+end
+
 function methods.compare_strength(teamID, params)
 	local view = views[teamID]
 	return Strength.Compare(teamID, params, view.groups, view.enemyGroups, view.sightMap)
@@ -521,7 +528,7 @@ end
 ---@return table? result
 ---@return string? err
 local function giveClientOrders(teamID, params)
-	local result, err = Orders.give_orders(teamID, params, views[teamID].groups)
+	local result, err = Orders.give_orders(teamID, params, views[teamID].groups, views[teamID].enemyGroups)
 	local count = 0
 	for _, order in ipairs(result and result.results or {}) do
 		count = count + (order.ok and 1 or 0)
@@ -790,6 +797,14 @@ end
 
 ---@param view McpTeamView
 ---@param frame integer
+local function steerBuilders(view, frame)
+	Flight.Tick(view.seat.teamID, view.enemyGroups:getVisible(), function(unitID, x, z)
+		return view.groups:mayGo(unitID, x, z)
+	end, frame)
+end
+
+---@param view McpTeamView
+---@param frame integer
 local function recordNews(view, frame)
 	for _, resource in ipairs(RESOURCES) do
 		local current, storage = GameFacts.GetResource(view.seat.teamID, resource)
@@ -826,6 +841,7 @@ local function follow(view, frame)
 	try(view, recordNews, view, frame)
 	try(view, recordThreats, view, frame)
 	try(view, recordLosses, view, frame)
+	try(view, steerBuilders, view, frame)
 	try(view, employIdle, view, frame)
 	if not try(view, view.updates.tick, view.updates, frame) then
 		view.updates:clear() -- an event that cannot be sent would stop all later ones
@@ -1122,10 +1138,13 @@ function gadget:UnitFromFactory(unitID, unitDefID, unitTeam, factoryID)
 	end
 end
 
-function gadget:UnitCommand(unitID, _, unitTeam, commandID, _, _, _, _, _, isFromLua)
+function gadget:UnitCommand(unitID, _, unitTeam, commandID, _, options, _, _, _, isFromLua)
 	-- Synced Lua gives the orders of clients and of groups. The engine calls a person's order synced too.
 	if views[unitTeam] and not isFromLua and not isStateCommand[commandID] and commandID ~= CMD.WAIT then
 		views[unitTeam].groups:onDirectOrder({ unitID }, true)
+		if not options.shift then
+			Flight.Forget({ unitID })
+		end
 	end
 end
 
@@ -1197,6 +1216,7 @@ function gadget:UnitDamaged(unitID, unitDefID, unitTeam, damage, isParalyzer, _,
 		if attackerTeam and isEnemy(views[unitTeam], attackerTeam) then
 			local view = views[unitTeam]
 			CallAsTeam(view.access, view.groups.onHit, view.groups, unitID, attackerID)
+			CallAsTeam(view.access, Flight.OnHit, unitID, attackerID)
 			CallAsTeam(view.access, view.idleUnits.onHit, view.idleUnits, unitID, attackerID, (Spring.GetGameFrame()))
 		end
 	end

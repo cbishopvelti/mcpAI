@@ -59,11 +59,16 @@ local function needsOrders(unitDefID)
 	return kind == "factory" or (kind == "builder" and UnitDefs[unitDefID].speed > 0)
 end
 
+---@return integer armorType of aircraft, which Zero-K calls planes
+local function getAirArmor()
+	return Game.armorTypes.vtol or Game.armorTypes.planes or Game.armorTypes.default
+end
+
 ---Summed over the unit's guns, at point blank, without paralyzers and D-guns.
 ---@param unitDef UnitDef
 ---@return number
 local function getDamagePerSecond(unitDef)
-	local armorDefault, armorVtol = Game.armorTypes.default, Game.armorTypes.vtol
+	local armorDefault, armorVtol = Game.armorTypes.default, getAirArmor()
 	local total = 0.0
 	for _, weapon in ipairs(unitDef.weapons) do
 		local weaponDef = WeaponDefs[weapon.weaponDef]
@@ -81,7 +86,7 @@ end
 ---@return number surface
 ---@return number air
 local function getDamageByTarget(unitDef)
-	local armorDefault, armorVtol = Game.armorTypes.default, Game.armorTypes.vtol
+	local armorDefault, armorVtol = Game.armorTypes.default, getAirArmor()
 	local surface, air = 0.0, 0.0
 	for _, weapon in ipairs(unitDef.weapons) do
 		local weaponDef = WeaponDefs[weapon.weaponDef]
@@ -113,6 +118,31 @@ local function getSurfaceRange(unitDef)
 	return range
 end
 
+---@param unitDef UnitDef
+---@return number range of the guns made to hit aircraft, 0 without any. Many others may fire at aircraft, and hardly scratch them
+local function getAirRange(unitDef)
+	local armorDefault, armorVtol = Game.armorTypes.default, getAirArmor()
+	local range = 0
+	for _, weapon in ipairs(unitDef.weapons) do
+		local weaponDef = WeaponDefs[weapon.weaponDef]
+		if isGun(weaponDef) and not weaponDef.stockpile and gameFacts.HitsAircraft(weapon.onlyTargets) then
+			local isMadeForAir = gameFacts.HitsOnlyAircraft(weapon.onlyTargets)
+				or (weaponDef.damages[armorVtol] or 0) * 2 >= (weaponDef.damages[armorDefault] or 0)
+			if isMadeForAir then
+				range = math.max(range, weaponDef.range)
+			end
+		end
+	end
+	return range
+end
+
+---@param unitDef UnitDef
+---@param isAircraft boolean? what it would fire at
+---@return number range 0 when it cannot
+local function getRangeAgainst(unitDef, isAircraft)
+	return isAircraft and getAirRange(unitDef) or not isAircraft and getSurfaceRange(unitDef) or 0
+end
+
 return {
 	GetKind = getKind,
 	NeedsOrders = needsOrders,
@@ -120,4 +150,5 @@ return {
 	GetDamageByTarget = getDamageByTarget,
 	IsGun = isGun,
 	GetSurfaceRange = getSurfaceRange,
+	GetRangeAgainst = getRangeAgainst,
 }

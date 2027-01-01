@@ -96,6 +96,14 @@ places nearest to where the team starts. The plan stays for the next matches of 
 
 {{ section modules/mcp_bridge/README.md # Priorities }}
 
+## Dangers on the way
+
+{{ section modules/mcp_bridge/README.md # Dangers on the way }}
+
+## Builders that flee
+
+{{ section modules/mcp_bridge/README.md # Builders that flee }}
+
 ## Units that have run out of orders
 
 {{ section modules/mcp_bridge/README.md # Units without orders }}

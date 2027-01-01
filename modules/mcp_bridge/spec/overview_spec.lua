@@ -1,12 +1,13 @@
 local SpecEnv = VFS.Include("spec/support/spec_env.lua")
 
 local MY_TEAM = 0
-local TANK, PLANE, TURRET, FLAK, SILO, SOLAR = 1, 2, 3, 4, 5, 6
+local TANK, PLANE, TURRET, FLAK, SILO, SOLAR, LASER = 1, 2, 3, 4, 5, 6, 7
 
 describe("MCP bridge overview", function()
 	local overview ---@type table
 	local memories ---@type table[]
 	local path ---@type number[][]?
+	local seen ---@type fun(x: number): boolean
 	local getHeight, getSlope ---@type (fun(x: number, z: number): number), (fun(x: number, z: number): number)
 
 	local function remember(unitDefID, x, z)
@@ -15,6 +16,9 @@ describe("MCP bridge overview", function()
 
 	before_each(function()
 		memories, path = {}, nil
+		seen = function()
+			return true
+		end
 		getHeight = function()
 			return 10
 		end
@@ -31,9 +35,10 @@ describe("MCP bridge overview", function()
 		local function armed(weaponDefID, onlyTargets)
 			return { { weaponDef = weaponDefID, onlyTargets = onlyTargets } }
 		end
-		local gun = { type = "Cannon", interceptor = 0, customParams = {}, range = 600 }
+		local gun =
+			{ type = "Cannon", interceptor = 0, customParams = {}, range = 600, damages = { [0] = 100, [1] = 5 } }
 		local env = SpecEnv.new({
-			Game = { mapSizeX = 2048, mapSizeZ = 1536 },
+			Game = { mapSizeX = 2048, mapSizeZ = 1536, gameSpeed = 30, armorTypes = { default = 0, vtol = 1 } },
 			UnitDefs = {
 				[TANK] = makeUnitDef("armstump", { speed = 50, moveDef = { name = "tank3" } }),
 				[PLANE] = makeUnitDef("armfig", { speed = 200, canFly = true }),
@@ -41,6 +46,7 @@ describe("MCP bridge overview", function()
 				[FLAK] = makeUnitDef("corflak", { weapons = armed(1, { vtol = true }) }),
 				[SILO] = makeUnitDef("corsilo", { weapons = armed(2, {}) }),
 				[SOLAR] = makeUnitDef("corsolar", {}),
+				[LASER] = makeUnitDef("corhlt", { weapons = armed(1, { notsub = true }) }),
 			},
 			WeaponDefs = {
 				gun,
@@ -54,6 +60,12 @@ describe("MCP bridge overview", function()
 				},
 			},
 			Spring = {
+				GetGameFrame = function()
+					return 0
+				end,
+				IsPosInLos = function(x)
+					return seen(x)
+				end,
 				GetGroundHeight = function(x, z)
 					return getHeight(x, z)
 				end,
@@ -133,6 +145,20 @@ describe("MCP bridge overview", function()
 			{ reachable = true, length = 500, seconds = 3, waypoints = { { 300, 400 } } },
 			overview.GetPath(MY_TEAM, PLANE, 300, 400)
 		)
+	end)
+
+	it("names the anti-air that covers the way of an aircraft, also between its ends", function()
+		remember(FLAK, 1000, 100)
+		remember(TURRET, 1000, 100) -- may fire at aircraft too, but does next to nothing
+		remember(LASER, 1000, 100)
+		assert.are.same({ corflak = 1 }, overview.GetPath(MY_TEAM, PLANE, 2000, 0).guns)
+	end)
+
+	it("tells how much of the way is out of sight", function()
+		seen = function(x)
+			return x <= 1000
+		end
+		assert.are.equal(0.5, overview.GetPath(MY_TEAM, PLANE, 2000, 0).unseen)
 	end)
 
 	it("explains what it cannot measure", function()
