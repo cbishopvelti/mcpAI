@@ -42,18 +42,23 @@ describe("MCP bridge orders", function()
 	local freeFrom ---@type integer nothing can be built west of it
 	local groups ---@type table
 	local directlyOrdered ---@type integer[]
+	local followed ---@type table[] what the groups heard of each order
 	local interrupted ---@type string[] groups
 	local missileState ---@type table
 	local boundTo ---@type table<integer, number> how far east units may go
 	local isCutOff ---@type table<integer, boolean> builders without a way to where they are to build
 	local teamRules ---@type table<string, string>
 	local env ---@type table
+	local checked ---@type table[] ways that were looked at
+	local fleeing ---@type table<integer, true>
 	local queue ---@type table[] what the simulation holds for every unit
 
 	before_each(function()
 		given, blocked, frame, queue, isBuilding = {}, false, 100, {}, false
 		directlyOrdered, interrupted, freeFrom = {}, {}, 0
+		followed = {}
 		isCutOff, teamRules, boundTo = {}, {}, {}
+		checked, fleeing = {}, {}
 		groups = {
 			getOrderable = function(_, name)
 				if name == "army" then
@@ -63,6 +68,9 @@ describe("MCP bridge orders", function()
 			end,
 			mayGo = function(_, unitID, x, _, margin)
 				return x <= (boundTo[unitID] or math.huge) + (margin or 0)
+			end,
+			onOrder = function(_, unitIDs, order)
+				followed[#followed + 1] = { unitIDs, order.isTogether, order.isCommitted }
 			end,
 			onDirectOrder = function(_, unitIDs)
 				table.append(directlyOrdered, unitIDs)
@@ -119,6 +127,30 @@ describe("MCP bridge orders", function()
 			includes = {
 				["modules/mcp_bridge/queries.lua"] = {},
 				["modules/mcp_bridge/standing_orders/troops.lua"] = {},
+				["modules/mcp_bridge/routes.lua"] = {
+					NewPlan = function()
+						return { ends = 0 }
+					end,
+					NoteEnd = function(plan)
+						plan.ends = plan.ends + 1
+					end,
+					Check = function(_, plan, _, x, z, isQueued)
+						checked[#checked + 1] = { x, z, isQueued }
+						return { length = plan.ends + 1 }
+					end,
+				},
+				["modules/mcp_bridge/flight.lua"] = {
+					Watch = function(_, unitIDs)
+						for _, unitID in ipairs(unitIDs) do
+							fleeing[unitID] = true
+						end
+					end,
+					Forget = function(unitIDs)
+						for _, unitID in ipairs(unitIDs) do
+							fleeing[unitID] = nil
+						end
+					end,
+				},
 				["modules/mcp_bridge/reach.lua"] = {
 					Split = function(unitIDs)
 						return table.filterArray(unitIDs, function(unitID)
@@ -209,6 +241,43 @@ describe("MCP bridge orders", function()
 		OrderMessage = SpecEnv.include(env, "modules/mcp_bridge/order_message.lua")
 		orders = SpecEnv.include(env, "modules/mcp_bridge/orders.lua")
 		firstProduction = SpecEnv.include(env, "modules/mcp_bridge/first_production.lua")
+	end)
+
+	it("warns of the way of a move, from where the orders before it end", function()
+		checked = {}
+		local result = orders.give_orders(MY_TEAM, {
+			orders = {
+				{ unit_ids = { 13 }, command = "move", x = 100, z = 200 },
+				{ unit_ids = { 13 }, command = "fight", x = 300, z = 400, queue = true },
+				{ unit_ids = { 13 }, command = "move", x = 500, z = 600, queue = true },
+			},
+		}, groups, {})
+		assert.same({ length = 1 }, result.results[1].route)
+		assert.is_nil(result.results[2].route)
+		assert.same({ length = 3 }, result.results[3].route)
+		assert.same({ { 100, 200, false }, { 500, 600, true } }, checked)
+
+		-- scripts have it left out
+		result =
+			orders.give_orders(MY_TEAM, { orders = { { unit_ids = { 13 }, command = "move", x = 1, z = 2 } } }, groups)
+		assert.is_nil(result.results[1].route)
+	end)
+
+	it("has builders flee while they reclaim, until another order replaces that", function()
+		local function giveOne(fields)
+			local order = table.merge({ unit_ids = { 11 }, command = "reclaim", x = 1, z = 2, radius = 3 }, fields)
+			return orders.give_orders(MY_TEAM, { orders = { order } }, groups).results[1]
+		end
+		assert.is_true(giveOne({ flee = true }).ok)
+		assert.same({ [11] = true }, fleeing)
+		giveOne({ command = "move", queue = true })
+		assert.same({ [11] = true }, fleeing)
+		giveOne({ command = "wait" })
+		assert.same({ [11] = true }, fleeing)
+		giveOne({})
+		assert.same({}, fleeing)
+		assert.is_false(giveOne({ command = "move", flee = true }).ok)
+		assert.is_false(giveOne({ flee = 1 }).ok)
 	end)
 
 	local function give(order)
@@ -403,6 +472,22 @@ describe("MCP bridge orders", function()
 			assert.is_false(give(order).ok)
 		end)
 	end)
+
+	it(
+		"passes on that units are to go together, or to go through with it, and refuses it where it means nothing",
+		function()
+			local order = { unit_ids = { 13 }, command = "fight", x = 1, z = 1, together = true }
+			give(order)
+			order.command, order.together, order.commit = "attack", nil, true
+			give(order)
+			give({ unit_ids = { 13 }, command = "stop" })
+			assert.same({ { { 13 }, true, false }, { { 13 }, false, true }, { { 13 } } }, followed)
+			order.together = true
+			assert.matches("together goes with fight, move only", give(order).error)
+			order.together, order.commit = nil, 1
+			assert.matches("commit must be true or false", give(order).error)
+		end
+	)
 
 	it("tells which units will be turned back before they get there", function()
 		boundTo[13] = 500

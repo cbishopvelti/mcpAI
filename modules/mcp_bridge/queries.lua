@@ -555,7 +555,8 @@ function queries.get_overview(teamID)
 	return overview.GetOverview(teamID)
 end
 
-function queries.get_path(teamID, params)
+---@param enemies McpEnemyGroups? of the client; a script has none
+function queries.get_path(teamID, params, enemies)
 	local unitID, err = readVisibleUnit(params)
 	if not unitID then
 		return nil, err
@@ -564,7 +565,7 @@ function queries.get_path(teamID, params)
 	elseif type(params.x) ~= "number" or type(params.z) ~= "number" then
 		return nil, "`x` and `z` must be numbers in elmos"
 	end
-	return overview.GetPath(teamID, unitID, params.x, params.z)
+	return overview.GetPath(teamID, unitID, params.x, params.z, enemies)
 end
 
 function queries.list_teams(ownTeamID)

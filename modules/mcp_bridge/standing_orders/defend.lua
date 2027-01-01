@@ -10,6 +10,7 @@ local UNKNOWN_UNIT = "unknown"
 local CALL_RADIUS = 800 -- elmos
 local CALL_FRAMES = 60 * GAME_SPEED -- since the last hit
 local ARRIVED_RADIUS = 400 -- elmos
+local TURN_BACK_FRAMES = 10 * GAME_SPEED
 local SHELLING_RADIUS = 1500 -- elmos beyond the area
 local MAX_ODDS = 1.5 -- metal of those who shell to that of the group
 local UNKNOWN_METAL = 100 -- of a dot on radar
@@ -36,10 +37,20 @@ function Defend.read(params)
 	if helpRadius ~= nil and (type(helpRadius) ~= "number" or helpRadius <= 0) then
 		return nil, "help_radius must be a positive number"
 	end
-	return { x = x, z = z, radius = radius, helpRadius = helpRadius }
+	if params.strict ~= nil and type(params.strict) ~= "boolean" then
+		return nil, "strict must be true or false"
+	elseif params.strict and helpRadius then
+		return nil, "strict keeps the group within radius, so it does not go with help_radius"
+	end
+	return { x = x, z = z, radius = radius, helpRadius = helpRadius, isStrict = params.strict == true }
 end
 
-Defend.start = Troops.CallTogether
+function Defend.start(troops)
+	Troops.CallTogether(troops)
+	for _, member in ipairs(troops.members) do
+		member.isInArea, member.turnedBackFrame = nil, nil
+	end
+end
 
 ---@param teamID TeamID
 ---@param x number
@@ -73,7 +84,9 @@ end
 ---@return boolean
 local function isWithinReach(troops, order, defenders, call)
 	local reach = order.helpRadius
-	if call.isShelling then
+	if order.isStrict then
+		return false
+	elseif call.isShelling then
 		reach = math.max(reach or 0, order.radius + SHELLING_RADIUS)
 	end
 	if not reach or math.distance2dSquared(call.x, call.z, order.x, order.z) > reach * reach then
@@ -147,8 +160,35 @@ local function findTarget(troops, order, defenders)
 	return call
 end
 
+---Has those that left the area drop what they chase. A new member is still on its way there, and fights what it meets.
+---@param troops McpTroops
+---@param order table
+---@param defenders McpGroupMember[]
+---@return McpGroupMember[] others that may fight
+local function keepInside(troops, order, defenders)
+	return table.filterArray(defenders, function(member)
+		if Troops.GetDistance(member.unitID, order.x, order.z) <= order.radius then
+			member.isInArea = true
+			-- it goes on to where it was sent, unless there is something to fight
+			if member.turnedBackFrame and (order.alarm or troops.isIdle(member.unitID)) then
+				member.turnedBackFrame, member.sentFrame = nil, nil
+			end
+			return member.turnedBackFrame == nil
+		elseif not member.isInArea then
+			return true
+		end
+		if not member.turnedBackFrame or troops.frame - member.turnedBackFrame >= TURN_BACK_FRAMES then
+			Troops.TurnBack(troops, member, order)
+		end
+		return false
+	end)
+end
+
 function Defend.tick(troops, order)
 	local defenders = Troops.GetReady(troops)
+	if order.isStrict then
+		defenders = keepInside(troops, order, defenders)
+	end
 	local target = findTarget(troops, order, defenders)
 	if not target or not Withdraw.MayAttack(troops, defenders, target.x, target.z) then
 		if order.alarm then
@@ -188,7 +228,11 @@ function Defend.tick(troops, order)
 	Troops.Send(troops, called, CMD.FIGHT, x, z)
 end
 
-function Defend.stop() end
+function Defend.stop(troops)
+	for _, member in ipairs(troops.members) do
+		member.isInArea, member.turnedBackFrame = nil, nil
+	end
+end
 
 function Defend.isStandingBy(member)
 	return not member.isReleased
@@ -200,6 +244,7 @@ function Defend.describe(troops, order)
 		z = order.z,
 		radius = order.radius,
 		help_radius = order.helpRadius,
+		strict = order.isStrict or nil,
 		defenders = #Troops.GetReady(troops),
 		fighting = order.alarm ~= nil,
 	}

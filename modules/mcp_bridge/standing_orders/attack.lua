@@ -18,6 +18,11 @@ function Attack.read(params)
 	if not targetX then
 		return nil, targetZ --[[@as string]]
 	end
+	for _, key in ipairs({ "together", "commit" }) do
+		if params[key] ~= nil and type(params[key]) ~= "boolean" then
+			return nil, key .. " must be true or false"
+		end
+	end
 	return {
 		count = count,
 		x = x,
@@ -25,6 +30,8 @@ function Attack.read(params)
 		targetX = targetX,
 		targetZ = targetZ,
 		isRepeated = params["repeat"] == true,
+		isLoose = params.together == false,
+		isCommitted = params.commit == true,
 		radius = Troops.GetCrowdRadius(count),
 	}
 end
@@ -63,7 +70,7 @@ function Attack.tick(troops, order)
 		member.isReleased = true
 		troops.report("attack_when_gathered", Troops.GetType(member.unitID).name, order.targetX, order.targetZ)
 	end
-	Troops.Send(troops, gathered, CMD.FIGHT, order.targetX, order.targetZ)
+	Troops.Send(troops, gathered, CMD.FIGHT, order.targetX, order.targetZ, not order.isLoose, order.isCommitted)
 	if not order.isRepeated then
 		troops.finish("attack_when_gathered", "The group attacks")
 	end
@@ -84,6 +91,8 @@ function Attack.describe(troops, order)
 		target_x = order.targetX,
 		target_z = order.targetZ,
 		["repeat"] = order.isRepeated,
+		together = not order.isLoose,
+		commit = order.isCommitted or nil,
 		gathered = #gathered,
 		on_the_way = #coming,
 	}

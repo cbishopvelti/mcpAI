@@ -225,8 +225,11 @@ describe("MCP bridge groups", function()
 				GetUnitCommands = function(unitID)
 					return { units[unitID].order }
 				end,
-				GetUnitCurrentCommand = function(unitID)
-					return units[unitID].order and units[unitID].order.id
+				GetUnitCurrentCommand = function(unitID, index)
+					local order = units[unitID].order
+					if order and (index or 1) == 1 then
+						return order.id, 0, 1, unpack(order.params)
+					end
 				end,
 				GetTeamResources = function(_, resource)
 					return unpack(resources[resource])
@@ -495,9 +498,25 @@ describe("MCP bridge groups", function()
 			assert.same({ 11, 12, 13, 14 }, orders[1].unitIDs)
 			assert.equal(FIGHT, orders[1].commandID)
 			assert.same({ 3000, 0, 3000 }, orders[1].params)
+			local march = groups:getMarches()[1]
+			assert.same({ 11, 12, 13, 14 }, march.unitIDs)
+			assert.is_nil(march.errand.isCommitted)
 			assert.equal("standing_order_ended", events[#events].event)
 			assert.is_nil(groups:list({}).groups[1].standing_orders.attack_when_gathered)
 			assert.same({}, tick(20))
+		end)
+
+		it("goes through with it, and each at its own speed, when told so", function()
+			local order = table.merge(attack, { together = false, commit = true, count = 1 })
+			set({ group = "army", add = { 11, 12 }, attack_when_gathered = order })
+			tick()
+			arrive()
+			tick()
+			assert.equal(FIGHT, units[11].order.id)
+			assert.same({}, groups:getMarches())
+			assert.is_true(groups:standsFast(11))
+			order.commit = "yes"
+			assert.matches("commit must be", select(2, groups:set({ group = "army", attack_when_gathered = order })))
 		end)
 
 		it("sends wave after wave when it repeats", function()
@@ -882,6 +901,62 @@ describe("MCP bridge groups", function()
 			units[11].x = 3000
 			assert.same({}, tick(30))
 			assert.same({ 11 }, tick()[1].unitIDs)
+		end)
+
+		describe("when it is strict", function()
+			before_each(function()
+				set({ group = "guard", defend = { x = 1000, z = 1000, radius = 900, strict = true } })
+				tick()
+				arrive()
+				tick()
+			end)
+
+			it("turns back who follows an enemy out of the area, and has them fight again inside", function()
+				addUnit(21, TANK, 1500, 1000, ENEMY_TEAM)
+				assert.equal(FIGHT, tick()[1].commandID)
+				units[11].x, units[21].x = 2000, 2300
+				local orders = tick()
+				assert.equal(1, #orders)
+				assert.same({ 11 }, orders[1].unitIDs)
+				assert.equal(MOVE, orders[1].commandID)
+				assert.same({ 1720, 0, 1000 }, orders[1].params)
+				assert.same({}, tick(3))
+
+				units[11].x, units[21].x = 1850, 1600
+				orders = tick()
+				assert.same({ 11 }, orders[1].unitIDs)
+				assert.equal(FIGHT, orders[1].commandID)
+				assert.is_true(groups:standsFast(11))
+				assert.is_true(groups:list({}).groups[1].standing_orders.defend.strict)
+			end)
+
+			it("lets a new member fight its way there", function()
+				addUnit(13, TANK, 3500, 1000)
+				set({ group = "guard", add = { 13 } })
+				local orders = tick()
+				assert.same({ 13 }, orders[1].unitIDs)
+				assert.equal(FIGHT, orders[1].commandID)
+				assert.same({}, tick(3))
+			end)
+
+			it("does not go after what shells it from outside", function()
+				addUnit(21, TANK, 2200, 1000, ENEMY_TEAM)
+				groups:onHit(11, 21)
+				assert.same({}, tick(3))
+				set({ group = "guard", defend = { x = 1000, z = 1000, radius = 900 } })
+				tick()
+				arrive()
+				groups:onHit(11, 21)
+				assert.equal(2200, tick()[1].params[1])
+			end)
+
+			it("refuses to help outside", function()
+				local order = { x = 1000, z = 1000, radius = 900, strict = true, help_radius = 2000 }
+				assert.matches(
+					"does not go with help_radius",
+					select(2, groups:set({ group = "guard", defend = order }))
+				)
+			end)
 		end)
 
 		it("does not go together with gathering for an attack", function()
@@ -1318,6 +1393,27 @@ describe("MCP bridge groups", function()
 			units[11].order = nil
 			tick(7)
 			assert.equal(MOVE, units[11].order.id)
+		end)
+
+		it("leaves alone who is to go through with an attack, until that is over", function()
+			local function fight(unitID, isCommitted)
+				units[unitID].order = { id = FIGHT, params = { 2500, 0, 2000 } }
+				groups:onOrder({ unitID }, { commandID = FIGHT, params = { 2500, 0, 2000 }, isCommitted = isCommitted })
+				groups:onDirectOrder({ unitID }, false)
+			end
+			fight(11, true)
+			fight(12, false)
+			advantage = 0.4
+			tick(3)
+			assert.same({ 12, 13, 14 }, given[1].unitIDs)
+			assert.is_true(groups:standsFast(11))
+			assert.is_false(groups:standsFast(12))
+
+			set({ group = "army", retreat = HOME })
+			units[11].health = 0.1
+			assert.same({}, tick(3))
+			units[11].order = nil
+			assert.same({ 11 }, tick()[1].unitIDs)
 		end)
 
 		it("leaves alone who a person ordered, and takes along who joins", function()

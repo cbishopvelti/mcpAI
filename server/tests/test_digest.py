@@ -174,6 +174,11 @@ def test_an_unfinished_building_needs_attention_and_a_dead_unit_does_not() -> No
     assert left == {"done": 0, "others": [{"order": 1, "ok": True, "units": 2, "abandoned": [site]}]}
     assert needs_attention(left)
     assert needs_attention(digest_order_results({"results": [{"ok": True, "units": 2, "kept_back": [1]}]}, orders))
+    detour = {"length": 5000, "direct": 1000}
+    for route, is_urgent in [(detour, False), (detour | {"enemies": {"corllt": 2}}, True), (detour | {"stops_at": [1, 2]}, True)]:
+        warned = digest_order_results({"results": [{"ok": True, "units": 2, "route": route}]}, orders)
+        assert warned["others"][0]["route"] == route
+        assert needs_attention(warned) is is_urgent
     assert not needs_attention(digest_order_results({"results": [{"ok": True, "units": 1, "skipped": [2]}]}, orders))
 
 

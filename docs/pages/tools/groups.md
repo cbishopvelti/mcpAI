@@ -96,6 +96,7 @@ Each group has:
 - To leave a unit where it is, the AI removes it from the group.
 - `withdraw` goes before the AI's direct orders, but not before yours.
 - An order to a whole `group` leaves out the members that are retreating.
+- `commit: true` in an order keeps `withdraw`, `retreat` and `avoid_guns` from the units until they have carried it out.
 - `avoid_guns` lets a `fight` or `attack` go ahead when it leads to a place within the gun's reach.
 - `stay_within` turns a unit back at the edge even when the AI ordered it out, but not when you did.
 - Builders stay away from a site while armed enemies reach it.

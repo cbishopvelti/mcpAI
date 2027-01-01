@@ -1,6 +1,7 @@
 -- A coarse picture of the map and the way across it, small enough for an LLM to read often.
 -- Runs like queries.lua, as the team, so it tells only what the team may see.
 
+local Routes = require("modules/mcp_bridge/routes")
 local enemyMemory = require("modules/mcp_bridge/enemy_memory")
 local unitKinds = require("modules/mcp_bridge/unit_kinds")
 
@@ -18,6 +19,8 @@ local MAX_DIGIT = 9
 
 local WAYPOINT_COUNT = 6
 local ARRIVED = 128 -- elmos; a path ends about this near to where it leads, or else stops short of it
+
+local SIGHT_STEP, MAX_SIGHT_SAMPLES = 200, 100 -- elmos, and at most so many along a path
 
 local overview = {}
 
@@ -105,34 +108,6 @@ function overview.GetOverview(teamID)
 	}
 end
 
----@param unitDef UnitDef
----@param from number[]
----@param to number[]
----@return number[][]? points nil when there is no path at all
-local function findPath(unitDef, from, to)
-	if unitDef.canFly then
-		return { from, to }
-	end
-	local path = Spring.RequestPath(unitDef.moveDef.name, from[1], from[2], from[3], to[1], to[2], to[3], 0)
-	local points = path and path:GetPathWayPoints()
-	if not points or not points[1] then
-		return nil
-	end
-	table.insert(points, 1, from)
-	return points
-end
-
----@param points number[][]
----@return number
-local function getLength(points)
-	local length = 0.0
-	for i = 2, #points do
-		length = length
-			+ math.sqrt(math.distance2dSquared(points[i - 1][1], points[i - 1][3], points[i][1], points[i][3]))
-	end
-	return length
-end
-
 ---@param points number[][]
 ---@return integer[][] some of the points, evenly spread, the last one included
 local function pickWaypoints(points)
@@ -145,53 +120,65 @@ local function pickWaypoints(points)
 	return waypoints
 end
 
----@param memories McpMemory[]
 ---@param points number[][]
----@return table<string, integer>? counts of the known enemy buildings that can hit something on the path
-local function countGuns(memories, points)
-	local counts
-	for _, memory in ipairs(memories) do
-		local unitDef = UnitDefs[memory.defID]
-		local range = unitKinds.GetSurfaceRange(unitDef)
-		for i = 1, range > 0 and #points or 0 do
-			if math.distance2dSquared(points[i][1], points[i][3], memory.x, memory.z) <= range * range then
-				counts = counts or {}
-				counts[unitDef.name] = (counts[unitDef.name] or 0) + 1
-				break
+---@return number? share of the way that the team does not see now, nil when it sees all
+local function getUnseenShare(points)
+	local length = Routes.GetLength(points)
+	local count = math.max(math.min(math.ceil(length / SIGHT_STEP), MAX_SIGHT_SAMPLES), 1)
+	local unseen, walked, taken = 0, 0.0, 0
+	for i = 2, #points do
+		local from, to = points[i - 1], points[i]
+		local leg = math.sqrt(math.distance2dSquared(from[1], from[3], to[1], to[3]))
+		while taken < count and (taken + 1) * length / count <= walked + leg + 1 do
+			taken = taken + 1
+			local share = leg > 0 and math.min((taken * length / count - walked) / leg, 1) or 1
+			local x, z = from[1] + (to[1] - from[1]) * share, from[3] + (to[3] - from[3]) * share
+			if not Spring.IsPosInLos(x, Spring.GetGroundHeight(x, z), z) then
+				unseen = unseen + 1
 			end
 		end
+		walked = walked + leg
 	end
-	return counts
+	return unseen > 0 and math.ceil(unseen / count * 100) / 100 or nil
 end
 
 ---@param teamID TeamID
 ---@param unitID UnitID one of the team's own
 ---@param x number
 ---@param z number
+---@param enemies McpEnemyGroups?
 ---@return table? result
 ---@return string? err
-function overview.GetPath(teamID, unitID, x, z)
+function overview.GetPath(teamID, unitID, x, z, enemies)
 	local unitDef = UnitDefs[Spring.GetUnitDefID(unitID)]
 	if unitDef.speed <= 0 then
 		return nil, ("Unit %d cannot move"):format(unitID)
 	elseif x < 0 or z < 0 or x > Game.mapSizeX or z > Game.mapSizeZ then
 		return nil, "`x` and `z` must be on the map"
-	elseif GG.Disable_RequestPath and not unitDef.canFly then
+	elseif not Routes.CanTell(unitDef) then
 		return nil, "This game has path finding switched off on this version of the engine. Units still find their way"
 	end
 	local from = { Spring.GetUnitPosition(unitID) }
-	local points = findPath(unitDef, from, { x, Spring.GetGroundHeight(x, z), z })
+	local points = Routes.Find(unitDef, from, { x, Spring.GetGroundHeight(x, z), z })
 	if not points then
 		return { reachable = false }
 	end
 	local last = points[#points]
-	local length = getLength(points)
+	local length = Routes.GetLength(points)
+	local threats = Routes.FindThreats(teamID, unitDef, points, enemies)
+	local function count(areBuildings)
+		return Routes.CountByName(table.filterArray(threats, function(threat)
+			return threat.isBuilding == areBuildings
+		end))
+	end
 	return {
 		reachable = math.distance2dSquared(last[1], last[3], x, z) <= ARRIVED * ARRIVED,
 		length = math.floor(length + 0.5),
 		seconds = math.floor(length / unitDef.speed + 0.5),
 		waypoints = pickWaypoints(points),
-		guns = not unitDef.canFly and countGuns(enemyMemory.GetAll(teamID), points) or nil,
+		guns = count(true),
+		troops = count(false),
+		unseen = getUnseenShare(points),
 	}
 end
 

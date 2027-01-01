@@ -5,7 +5,6 @@ local Troops = require("modules/mcp_bridge/standing_orders/troops")
 local GAME_SPEED = Game.gameSpeed
 local RESEND_FRAMES = 10 * GAME_SPEED
 local REPORT_FRAMES = 60 * GAME_SPEED -- of one unit that keeps being sent out
-local WAY_IN = 0.8 -- of the radius, so that it does not go all the way to the middle
 
 local StayWithin = {} ---@type McpStandingOrder
 
@@ -26,12 +25,7 @@ function StayWithin.start() end
 ---@param member McpGroupMember
 local function sendBack(troops, order, member)
 	local x, _, z = Spring.GetUnitPosition(member.unitID)
-	local scale = order.radius * WAY_IN / Troops.GetDistance(member.unitID, order.x, order.z)
-	if member.turnedBackFrame and troops.isIdle(member.unitID) then
-		scale = 0 -- it did not get to the nearest place, which may be a cliff
-	end
-	member.turnedBackFrame = troops.frame
-	Troops.Send(troops, { member }, CMD.MOVE, order.x + (x - order.x) * scale, order.z + (z - order.z) * scale)
+	Troops.TurnBack(troops, member, order)
 	if troops.frame >= (member.quietUntil or 0) then
 		member.quietUntil = troops.frame + REPORT_FRAMES
 		troops.report("stay_within", Troops.GetType(member.unitID).name, x, z)

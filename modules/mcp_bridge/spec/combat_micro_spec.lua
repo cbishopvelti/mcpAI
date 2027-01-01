@@ -12,6 +12,7 @@ describe("MCP bridge units in a fight", function()
 	local events ---@type table[]
 	local frame ---@type integer
 	local leftAlone ---@type table<integer, boolean>
+	local steadfast ---@type table<integer, boolean>
 
 	---@param unitID integer
 	---@param def integer
@@ -39,6 +40,8 @@ describe("MCP bridge units in a fight", function()
 				frame = frame + 1
 				micro:steer(function(unitID)
 					return leftAlone[unitID] == true
+				end, function(unitID)
+					return steadfast[unitID] == true
 				end, frame)
 			end
 		end
@@ -66,6 +69,7 @@ describe("MCP bridge units in a fight", function()
 
 	before_each(function()
 		units, messages, events, leftAlone, frame = {}, {}, {}, {}, 3000
+		steadfast = {}
 		local ranges = { [ROCKET] = 475, [HAMMER] = 380, [TANK] = 350, [FAST] = 180, [GUN] = 430, [PLANE] = 700 }
 		local function newDef(name, speed, health, moveState)
 			return {
@@ -321,6 +325,21 @@ describe("MCP bridge units in a fight", function()
 			micro:onDamaged(11, ROCKET, 216, 2)
 			steer(9)
 			assert.same({}, sent(MOVE))
+		end)
+
+		it("leaves those that are to go through with it", function()
+			steadfast[1] = true
+			micro:onDamaged(1, HAMMER, 300, 11)
+			steer(9)
+			assert.same({ 2 }, sent(MOVE)[1].unitIDs)
+		end)
+
+		it("fights on when all are to go through with it", function()
+			steadfast[1], steadfast[2] = true, true
+			micro:onDamaged(1, HAMMER, 300, 11)
+			steer(9)
+			assert.same({}, sent(MOVE))
+			assert.same({}, events)
 		end)
 
 		it("fights on while it gets closer", function()
