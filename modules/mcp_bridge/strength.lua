@@ -82,6 +82,7 @@ local function addUnit(force, unitDef, health)
 	force.range, force.reach = math.max(force.range, range), force.reach + range * surface
 end
 
+---All of the team's units that are there to fight and can move.
 ---@param teamID TeamID
 ---@return UnitID[]
 local function getArmy(teamID)
@@ -359,7 +360,7 @@ local function describe(force)
 	}
 end
 
-local Strength = {}
+local Strength = { GetArmy = getArmy }
 
 ---To be called as the team.
 ---@param teamID TeamID

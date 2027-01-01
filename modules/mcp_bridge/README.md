@@ -61,6 +61,7 @@ MCP client  <-- stdio -->  server  ---- TCP, 127.0.0.1 -->  widget (LuaUI)  <-->
 | `flight.lua` | Has builders that reclaim with `flee` run from enemies |
 | `reach.lua` | Whether builders can get to where they are to build |
 | `lost_extractors.lua` | The extractors that a team lost and has not replaced |
+| `waiting.lua` | Whether a `wait` order holds a unit |
 | `unseen_attackers.lua` | What a player can tell of an attacker out of sight |
 | `build_sites.lua` | Where buildings are queued, so that new ones do not cancel them |
 | `enemy_memory.lua` | The enemy buildings that a team saw and cannot see now |
@@ -247,6 +248,7 @@ the same area merge until they are sent, and `count` says how many there were.
 | `army_idle` | `unit_id`, `name`, `x`, `z`: an armed unit that moves has carried out all its orders. Once each time, and not for the player's own team. New units are held back until 4 stand together, or for 45 seconds. Left out if it has orders again |
 | `factory_blocked` | `unit_id`, `name`, `x`, `z`, `blocked_by` (`unit_id`, `name`): a unit has stood in the factory for 10 seconds. Sent once for each such unit |
 | `under_attack` | `x`, `z`, `count`, `names`, `attackers`, `unknown_attacker`: own units damaged near a point |
+| `fight` | `since` (game second), `x`, `z` of the last hit, `metal_lost`, `metal_killed`, `lost` and `killed` (`{name: count}`, absent when empty), `unknown_attacker`, `advantage` and `enemies` (`{name: count}`) as they stand now: only while `micro_seconds` lasts, see [below](#a-fight-that-the-client-steers) |
 | `commander_threatened` | `unit_id`, `name`, `x`, `z`, `health` (0 to 1) of the commander, and, unless it only loses health to something unseen, `enemies` (`{name: count}`), `enemy_metal`, `distance` to the nearest, `enemy_x`, `enemy_z` (their centre): see [below](#commanders-under-threat). Goes around `min_gap_seconds` |
 | `fell_back` | `count`, `x`, `z`, `to_x`, `to_z`, `enemy` (`name`, `x`, `z`): units gave up on enemies that outrange them and keep away: see [Units in a fight](#units-in-a-fight). At most once in 30 seconds |
 | `heavy_losses` | `group`, or `unit_ids` for units in no group, `x`, `z`, `lost` (0 to 1), `left` (`{name: count}`), `advantage`, `enemies` (`{name: count}`): see [Armies that lose](#armies-that-lose). Goes around `min_gap_seconds` |
@@ -270,8 +272,18 @@ the same area merge until they are sent, and `count` says how many there were.
 `attackers` lists up to 10 enemies that did it, each with `unit_id`, `name`, `x` and `z`, and is left out when there are
 none. It names only those that the team sees at that moment, or remembers as buildings; one that is only on radar has
 the name `unknown`. `unknown_attacker` tells of the others what a player could: by direction (`N`, `NE`, `E` and so on), where the
-shots came from, the least distance in elmos, which is how far the team sees that way. Of several in one direction it has the
-longest. It is `true` when not even the direction is known.
+shots came from, and what they are, as in `NE plasma`, the least distance in elmos, which is how far the team sees that way. Of several in one direction it has the
+longest. It is `true` when not even the direction is known. The kinds of shots are `laser`, `plasma`, `missile`, `vertical missile`, `lightning`, `flame`,
+`gun`, `bomb`, `torpedo` and `disintegrator`; with any other the direction stands alone.
+
+#### A fight that the client steers
+
+While `micro_seconds` lasts, a fight takes one `fight` event in each update, in place of `under_attack`, `unit_destroyed` and
+`enemy_destroyed`. It wakes nobody by itself, so it comes every 5 seconds, or sooner with other news. The first hits of a new fight are
+still an `under_attack` that comes at once, and the `fight` events begin after it. An enemy counts for the nearest fight within
+1500 elmos, whoever killed it. An unfinished unit counts for what was built of it. `advantage` is that of
+[`compare_strength`](#comparing-strength), for the armed units of the team within 1500 elmos and all on its side within 1000. It is absent
+when no known enemy there can hurt them. When the time is over, the last `fight` comes within 5 seconds.
 
 The server shortens updates for the LLM: see its [README](../../server/README.md#updates).
 
@@ -295,7 +307,7 @@ in their reach. For the player's own team the game's widget does that, unless th
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `get_summary` | | `frame`, `time`, `paused`, `speed`, `started`, `over`, `team_id`, `faction`, `metal` and `energy` (each `current`, `storage`, `income`, `expense`, `pull`), `own_units` (`{name: count}`), `under_construction` (count), `idle_builders` and `idle_factories` (unit ID lists), `visible_enemies` (`{name: count}`, with radar contacts under `unknown`), `remembered_enemies` (`{name: count}`, buildings seen earlier and not visible now), `enemy_groups` and `remembered_armies`, as [below](#enemy-groups), `lost_extractors` (`[x, z]` pairs under `free` and `enemy`, by who has the place now: the latest 20 finished extractors that the team lost and did not give up itself, without those it has again or a builder has queued), `wind`, `missiles` (`{name: count}` of those ready in the team's launchers and anti-nukes, absent without any), `demand`, as [below](#what-uses-metal-and-energy), which updates leave out |
+| `get_summary` | | `frame`, `time`, `paused`, `speed`, `started`, `over`, `team_id`, `faction`, `metal` and `energy` (each `current`, `storage`, `income`, `expense`, `pull`), `own_units` (`{name: count}`), `under_construction` (count), `idle_builders`, `idle_factories` and `paused_factories`, which a `wait` order holds (unit ID lists), `visible_enemies` (`{name: count}`, with radar contacts under `unknown`), `remembered_enemies` (`{name: count}`, buildings seen earlier and not visible now), `enemy_groups` and `remembered_armies`, as [below](#enemy-groups), `lost_extractors` (`[x, z]` pairs under `free` and `enemy`, by who has the place now: the latest 20 finished extractors that the team lost and did not give up itself, without those it has again or a builder has queued), `wind`, `missiles` (`{name: count}` of those ready in the team's launchers and anti-nukes, absent without any), `demand`, as [below](#what-uses-metal-and-energy), which updates leave out |
 | `get_guide` | | `win_condition` of this match, `guide` (text), `siege_ranges` (the team's own) and `enemy_defence_ranges` (each `{name: range}`, absent while the faction is unknown) |
 | `get_map` | | `name`, `width`, `height`, `min_ground`, `max_ground`, `water` (boolean), `wind_min`, `wind_max`, `tidal`, `start_position` (`x`, `z`), `metal_map` (true where metal is everywhere, and `metal_spots` is empty), `metal_spots` and `geo_spots` (each `[x, z]` pairs under `free`, `own`, `ally` or `enemy`, by who holds the spot, a remembered enemy building included; an empty one is absent), `reach`, as [below](#reach) |
 | `get_overview` | | `cell` (elmos), `terrain` and `enemies`, as [below](#the-overview) |
@@ -357,7 +369,7 @@ estimates without a source.
 | `set_group` | `group`, `add`, `remove`, `join_from`, `join_kind`, `retreat`, `attack_when_gathered`, `defend`, `scout`, `avoid_guns`, `stay_within`, `balance_economy`, `rebuild`, `claim_metal`, `reclaim`, `cancel`, `disband` | The group, as [below](#groups-and-standing-orders), and `skipped` for the IDs in `add` that are dead or not the team's |
 | `run_script` | `group`, `name`, `code` (Lua, up to 16000 characters; without it, the script `name` of the library runs), `description`, `args` (an object) | `group`, `script`, `not_saved` (why, if the library could not keep it), `state` (`running` or `ended`), `problem`. An error, with the line, when the script fails before its first pause. See [below](#scripts) |
 | `stop_script` | `group` | `group`, `state` (`stopped`) |
-| `set_updates` | `interval_seconds` (5 to 600), `min_gap_seconds` (1 to 120), `wake_on` (event names), `micro_seconds` (0 to 300: for that long, an interval of 5 and a gap of 1, then as before); each optional | The settings now in force |
+| `set_updates` | `interval_seconds` (5 to 600), `min_gap_seconds` (1 to 120), `wake_on` (event names), `micro_seconds` (0 to 300: for that long, an interval of 5 and a gap of 1, and [`fight` events](#a-fight-that-the-client-steers), then as before); each optional | The settings now in force |
 | `set_game_speed` | `speed` (0.1 to 20), `paused` (boolean); each optional | `requested`, the params as applied. Refused while more than one client has a team, or the client plays another team than the local player's while that player is in the game |
 | `save_lessons` | `add`, a list of `text` (up to 240 characters) and `replaces` (an ID), and `remove`, a list of IDs; one of the two at least | `saved`, the IDs of those in `add`, and `room_for`, how many more there is room for. An error, with nothing changed, when one of them can't be done. See [below](#lessons) |
 

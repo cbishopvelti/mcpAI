@@ -408,6 +408,17 @@ describe("MCP queries", function()
 			assert.are.same({ 4 }, summary.idle_factories)
 		end)
 
+		it("lists factories that a wait order holds as paused, and not as idle", function()
+			addUnit(1, LAB, MY_TEAM, { queue = { { id = env.CMD.WAIT, params = {} }, { id = -TANK, params = {} } } })
+			addUnit(2, LAB, MY_TEAM, { queue = { { id = env.CMD.WAIT, params = {} } } })
+			addUnit(3, LAB, MY_TEAM, { queue = { { id = -TANK, params = {} } } })
+
+			local summary = queries.get_summary(MY_TEAM, {})
+
+			assert.are.same({ 1, 2 }, summary.paused_factories)
+			assert.are.same({}, summary.idle_factories)
+		end)
+
 		it("counts visible enemies, and radar contacts as unknown", function()
 			addUnit(1, TANK, ENEMY_TEAM)
 			addUnit(2, TANK, ENEMY_TEAM, { radar = true })
