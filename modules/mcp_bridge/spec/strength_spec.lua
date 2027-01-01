@@ -1,7 +1,7 @@
 local SpecEnv = VFS.Include("spec/support/spec_env.lua")
 
 local MY_TEAM, ENEMY_TEAM = 0, 1
-local TANK, RAIDER, TOWER, SOLAR, FIGHTER = 1, 2, 3, 4, 5
+local TANK, RAIDER, TOWER, SOLAR, FIGHTER, NANO = 1, 2, 3, 4, 5, 6
 
 describe("MCP bridge strength", function()
 	local Strength ---@type table
@@ -33,15 +33,17 @@ describe("MCP bridge strength", function()
 		scouted = 1
 		local damages = { [TANK] = { 100, 0 }, [RAIDER] = { 100, 0 }, [TOWER] = { 100, 0 }, [SOLAR] = { 0, 0 } }
 		damages[FIGHTER] = { 0, 50 }
-		local ranges = { [TANK] = 400, [RAIDER] = 200, [TOWER] = 800, [SOLAR] = 0, [FIGHTER] = 0 }
+		damages[NANO] = { 0, 0 }
+		local ranges = { [TANK] = 400, [RAIDER] = 200, [TOWER] = 800, [SOLAR] = 0, [FIGHTER] = 0, [NANO] = 0 }
 		local env = SpecEnv.new({
 			Game = { gameSpeed = 30 },
 			UnitDefs = {
-				[TANK] = { id = TANK, name = "tank", speed = 50, health = 1000, metalCost = 200 },
+				[TANK] = { id = TANK, name = "tank", speed = 50, health = 1000, buildTime = 2000, metalCost = 200 },
 				[RAIDER] = { id = RAIDER, name = "raider", speed = 90, health = 1000, metalCost = 50 },
 				[TOWER] = { id = TOWER, name = "tower", speed = 0, health = 1000, metalCost = 90 },
 				[SOLAR] = { id = SOLAR, name = "solar", speed = 0, health = 300, metalCost = 150 },
 				[FIGHTER] = { id = FIGHTER, name = "fighter", speed = 300, health = 100, metalCost = 70, canFly = true },
+				[NANO] = { id = NANO, name = "nano", speed = 0, health = 500, buildSpeed = 200, buildDistance = 400 },
 			},
 			includes = {
 				["modules/mcp_bridge/enemy_groups.lua"] = {
@@ -59,7 +61,7 @@ describe("MCP bridge strength", function()
 				},
 				["modules/mcp_bridge/unit_kinds.lua"] = {
 					GetKind = function(unitDefID)
-						return unitDefID == SOLAR and "economy" or "combat"
+						return ({ [SOLAR] = "economy", [NANO] = "builder" })[unitDefID] or "combat"
 					end,
 					GetDamageByTarget = function(unitDef)
 						return damages[unitDef.id][1], damages[unitDef.id][2]
@@ -160,6 +162,21 @@ describe("MCP bridge strength", function()
 		contacts = {}
 		addEnemies(4, TOWER)
 		assert.equal(0.5, compare().advantage)
+	end)
+
+	it("takes the repairs of construction turrets in reach off the damage, but never all of it", function()
+		addOwn(4, TANK)
+		addEnemies(2, TANK)
+		addEnemies(1, NANO, 5300)
+		addEnemies(1, NANO, 5500)
+		local result = compare()
+		-- 200 build power restores 100 of the 400 damage in a second
+		assert.equal(3, result.advantage)
+		assert.same({ tank = 2 }, result.enemy.units)
+		assert.same({ 1, 100 }, { result.enemy.repair_turrets, result.enemy.repair_per_second })
+		memories = { { defID = NANO, x = 5100, z = 5000 }, { defID = NANO, x = 5100, z = 5000 } }
+		addEnemies(3, NANO, 5200)
+		assert.equal(0.8, compare().advantage)
 	end)
 
 	it("adds remembered buildings, and those that reach the place, but not what is far away or unarmed", function()

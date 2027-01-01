@@ -81,6 +81,7 @@ MCP client  <-- stdio -->  server  ---- TCP, 127.0.0.1 -->  widget (LuaUI)  <-->
 | `enemy_groups.lua` | Follows the enemies in sight or on radar, for `enemy_groups` of `get_summary` |
 | `commander_watch.lua` | Notices enemies that come for a commander |
 | `strength.lua` | `compare_strength` |
+| `pursuits.lua` | Keeps an `attack` going while its target is out of sight |
 | `sight_map.lua` | When the team last saw each part of the map, for that |
 | `turrets.lua` | Keeps construction turrets at work |
 | `factory_exits.lua` | Finds factories with a unit that does not get out |
@@ -314,7 +315,7 @@ in their reach. For the player's own team the game's widget does that, unless th
 | `get_map` | | `name`, `width`, `height`, `min_ground`, `max_ground`, `water` (boolean), `wind_min`, `wind_max`, `tidal`, `start_position` (`x`, `z`), `metal_map` (true where metal is everywhere, and `metal_spots` is empty), `metal_spots` and `geo_spots` (each `[x, z]` pairs under `free`, `own`, `ally` or `enemy`, by who holds the spot, a remembered enemy building included; an empty one is absent), `reach`, as [below](#reach) |
 | `get_overview` | | `cell` (elmos), `terrain` and `enemies`, as [below](#the-overview) |
 | `get_path` | `unit_id` (own), `x`, `z` | `reachable`, `length` (elmos), `seconds` at full speed, `waypoints` (up to 6 `[x, z]`, the last where the path ends, which is short of `x`, `z` when that is not reachable), `guns` and `troops` (each `{name: count}`), the known enemies that can fire at the unit on the way, as [below](#dangers-on-the-way), `unseen` (0 to 1, the share of the way that the team does not see now, absent when it sees all). Only `reachable` when no path was found. Aircraft fly straight |
-| `compare_strength` | `x`, `z`, `radius` (default 1000, max 5000), `group` or `unit_ids` (without both: all armed mobile units of the team, without builders) | `yours` and `enemy` (each `units` as `{name: count}`, `metal`, `range`, the longest), `advantage`, `at_best` (absent unless the place is badly scouted), `scouted` (0 to 1), `warning` (absent without a reason for one), as [below](#comparing-strength) |
+| `compare_strength` | `x`, `z`, `radius` (default 1000, max 5000), `group` or `unit_ids` (without both: all armed mobile units of the team, without builders) | `yours` and `enemy` (each `units` as `{name: count}`, `metal`, `range`, the longest, and for `enemy` with construction turrets `repair_turrets` and `repair_per_second`), `advantage`, `at_best` (absent unless the place is badly scouted), `scouted` (0 to 1), `warning` (absent without a reason for one), as [below](#comparing-strength) |
 | `list_teams` | | `teams`: `team_id`, `ally_team_id`, `relation` (`self`, `ally`, `enemy`), `faction`, `is_ai`, `dead`, `name` |
 | `list_units` | `scope` (`own`, `ally`, `enemy`; default `own`), `kind` (`builder`, `factory`, `combat`, `building`, `economy`), `name`, `x`, `z`, `radius`, `detail` (`areas`, `ids`, `units`; default `areas`), `limit` (of areas or units; default 100, max 500) | `areas` or `units`, as [below](#lists-of-units); `total` (units), `truncated` |
 | `get_unit` | `unit_id` | A row of `units` plus `title`, `max_health`, `orders` (`command`, target or position), `build_options` (names), `fire_state`, `move_state`, `repeat`, `priority` (absent when normal), `missiles`, as far as the team may see |
@@ -385,7 +386,7 @@ that order. `finish_first: true` replaces the queue too, but the units first fin
 | `command` | Fields |
 | --- | --- |
 | `move`, `fight`, `patrol` | `x`, `z`. `move` and `fight` take `together` (default false): see [Arriving together](#arriving-together) |
-| `attack` | `target_id`, or `x`, `z` |
+| `attack` | `target_id`, or `x`, `z`. A target out of sight is fine: see [Targets out of sight](#targets-out-of-sight) |
 | `guard`, `load`, `capture` | `target_id` |
 | `repair` | `target_id`, or `x`, `z`, `radius` |
 | `reclaim` | `target_id`, `feature_id`, or `x`, `z`, `radius`. `flee` (default false): see [below](#builders-that-flee) |
@@ -417,6 +418,16 @@ When there is no other place within `radius`, any unfinished one of the type the
 
 The server returns a result with `abandoned` or `kept_back` at once, even with `then_wait`, because the building is lost soon. It
 does the same with a `route` that has `enemies` or `stops_at`.
+
+### Targets out of sight
+
+An `attack` on a `target_id` goes on when the target is neither in sight nor on radar, and may be given then, for any enemy that the team
+remembers. The units go to where it was last known, and attack it once anyone on the team finds it again. At a building they shoot
+where it stands, as soon as that is in reach, for a minute at most when nobody sees it. When they get there and the target is gone, the
+order ends, and they go on with their queue. They do not look further.
+
+The result of an order for such a target has `last_seen`: `x`, `z` and `seconds_ago`. Armed units are remembered for 5 minutes, others
+for 15 seconds, and buildings until the team sees that they are gone.
 
 ### Dangers on the way
 
@@ -546,8 +557,13 @@ the damage meanwhile. The ratio of the ranges, at most 2, comes on top: to the t
 the side with the longer range is mostly turrets.
 
 That rule was fitted to fights in the engine between units of one type on each side, most of them early ones, in both games. In
-those, whoever had an advantage of 1.5 or more won. It knows nothing of terrain, area damage, D-guns, shields, repair or how well units
+those, whoever had an advantage of 1.5 or more won. It knows nothing of terrain, area damage, D-guns, shields or how well units
 are steered.
+
+Construction turrets count when they have one of the enemies there in reach, also those that are only remembered. `enemy` then has `repair_turrets`,
+how many they are, and `repair_per_second`, the health they restore together to an average one of these units. That much is taken off the damage
+of the other side, down to a fifth of it. In test fights of 8 tanks against 3 heavy laser towers, the tanks won all five without construction turrets
+(`advantage` 0.8), and two of five with 6 of them (0.5). Builders that move are left out, and so is what turrets of the team repair.
 
 ### Armies that lose
 
@@ -760,6 +776,7 @@ Each group in the results has:
 | `group` | Its name |
 | `units` | `{name: count}`, or lists of unit IDs when `list_groups` names the group |
 | `x`, `z`, `health` | The centre and the mean health of its units. `health` is 0 to 1, left out when it rounds to 1 |
+| `spread`, `farthest` | Elmos from the centre within which four fifths of its units are, and to the last of them. Left out for a single unit |
 | `orders` | `{order: count}`, `none` included |
 | `join_from`, `join_kind` | Present when factories feed the group |
 | `standing_orders` | By kind, the fields it was given and how far it is: `retreating` and `evading` (unit IDs), `withdrawing` (count), `gathered` and `on_the_way`, `defenders` and `fighting`, `buildings` (count) and `missing`, `under_way` with `open_spots`, `out_of_reach` (how many of those its builders cannot get to) and `deadly_spots` (left out because builders died there), `outside` (count), `wrecks_left` or `overdue` places, `guns` known and units `held`, `built` and `building`, and `waiting_for`, why nothing happens |

@@ -41,6 +41,7 @@ describe("MCP bridge orders", function()
 	local blocked, frame, isBuilding ---@type boolean, integer, boolean
 	local freeFrom ---@type integer nothing can be built west of it
 	local groups ---@type table
+	local lastSeen ---@type table? of any target out of sight
 	local directlyOrdered ---@type integer[]
 	local followed ---@type table[] what the groups heard of each order
 	local interrupted ---@type string[] groups
@@ -56,6 +57,7 @@ describe("MCP bridge orders", function()
 	local queue ---@type table[] what the simulation holds for every unit
 
 	before_each(function()
+		lastSeen = nil
 		given, blocked, frame, queue, isBuilding = {}, false, 100, {}, false
 		directlyOrdered, interrupted, freeFrom = {}, {}, 0
 		followed = {}
@@ -70,6 +72,9 @@ describe("MCP bridge orders", function()
 			end,
 			mayGo = function(_, unitID, x, _, margin)
 				return x <= (boundTo[unitID] or math.huge) + (margin or 0)
+			end,
+			findLastSeen = function(_, targetID)
+				return targetID == 99 and lastSeen or nil
 			end,
 			onOrder = function(_, unitIDs, order)
 				followed[#followed + 1] = { unitIDs, order.isTogether, order.isCommitted }
@@ -802,6 +807,15 @@ describe("MCP bridge orders", function()
 			assert.is_string(result.error)
 		end
 		assert.same({}, given)
+	end)
+
+	it("attacks a target that is out of sight where it was last seen, and says where that is", function()
+		lastSeen = { x = 300.5, z = 400, frame = frame - 90, isBuilding = false }
+		local result = give({ unit_ids = { 13 }, command = "attack", target_id = 99 })
+		assert.is_true(result.ok)
+		assert.same({ x = 300, z = 400, seconds_ago = 3 }, result.last_seen)
+		assert.same({ 99 }, given[1][3])
+		assert.is_false(give({ unit_ids = { 11 }, command = "capture", target_id = 99 }).ok)
 	end)
 
 	it("orders a group, and says how many of it retreat", function()

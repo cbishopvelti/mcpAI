@@ -575,8 +575,9 @@ end
 ---@param order table
 ---@param unitIDs UnitID[]
 ---@param params number[]
+---@param lastSeen McpLastSeen? of a target that is out of sight
 ---@return table? launch nil when none of the units launches a missile with this order
-local function describeLaunch(teamID, order, unitIDs, params)
+local function describeLaunch(teamID, order, unitIDs, params, lastSeen)
 	local ready, progress, isNuke = nil, nil, false
 	for _, unitID in ipairs(unitIDs) do
 		local missile = Missiles.Get(Spring.GetUnitDefID(unitID))
@@ -591,7 +592,9 @@ local function describeLaunch(teamID, order, unitIDs, params)
 		return nil
 	end
 	local x, z = params[1], params[3]
-	if not z then
+	if lastSeen then
+		x, z = lastSeen.x, lastSeen.z
+	elseif not z then
 		x, _, z = Spring.GetUnitPosition(params[1])
 	end
 	return {
@@ -601,10 +604,11 @@ local function describeLaunch(teamID, order, unitIDs, params)
 	}
 end
 
+---@param groups McpGroups
 ---@return integer? unitCount
 ---@return string? err
----@return { launch: table?, places: integer[][]?, cannot_reach: UnitID[]?, resumed: UnitID[]?, given: table? }? details
-local function giveToUnits(teamID, order, unitIDs)
+---@return { lastSeen: McpLastSeen?, launch: table?, places: integer[][]?, cannot_reach: UnitID[]?, resumed: UnitID[]?, given: table? }? details
+local function giveToUnits(teamID, order, unitIDs, groups)
 	if order.command == "stop" then
 		return giveStop(teamID, order, unitIDs)
 	elseif order.command == "build" then
@@ -617,9 +621,16 @@ local function giveToUnits(teamID, order, unitIDs)
 	if not command then
 		return nil, "Unknown command: " .. tostring(order.command)
 	end
-	local params, paramsErr = command.read(order, unitIDs)
-	if not params then
-		return nil, paramsErr
+	-- they go to where it was, and attack it once they find it
+	local lastSeen = order.command == "attack" and groups:findLastSeen(order.target_id) or nil
+	local params, paramsErr
+	if lastSeen then
+		params = { order.target_id }
+	else
+		params, paramsErr = command.read(order, unitIDs)
+		if not params then
+			return nil, paramsErr
+		end
 	end
 	if command.suits then
 		unitIDs = table.filterArray(unitIDs, command.suits)
@@ -642,14 +653,15 @@ local function giveToUnits(teamID, order, unitIDs)
 		isTogether = order.together == true,
 		isCommitted = order.commit == true,
 	}
-	return #unitIDs, nil, { launch = describeLaunch(teamID, order, unitIDs, params), given = given }
+	local launch = describeLaunch(teamID, order, unitIDs, params, lastSeen)
+	return #unitIDs, nil, { launch = launch, given = given, lastSeen = lastSeen }
 end
 
 -- With these a unit goes all the way. For the others it stops where its tools or weapons reach the target.
 local GOES_THERE = { move = true, fight = true, patrol = true, guard = true, load = true, unload = true }
 
 ---@param order table one that was given
----@param places integer[][]? of its buildings
+---@param places number[][]? of its buildings, or of a target out of sight
 ---@param unitIDs UnitID[]
 ---@param groups McpGroups
 ---@return UnitID[]? keptBack those whose standing order turns them back before they get there
@@ -709,7 +721,7 @@ end
 
 ---@param teamID TeamID
 ---@param order table one that was given
----@param places integer[][]? of its buildings
+---@param places number[][]? of its buildings, or of a target out of sight
 ---@param unitIDs UnitID[]
 ---@param routes McpRoutePlan
 ---@param groups McpGroups
@@ -720,7 +732,8 @@ local function followRoute(teamID, order, places, unitIDs, routes, groups)
 		x, _, z = Spring.GetUnitPosition(order.target_id)
 	elseif order.feature_id then
 		x, _, z = Spring.GetFeaturePosition(order.feature_id)
-	elseif places then
+	end
+	if places then
 		x, z = places[1][1], places[1][2]
 	end
 	if not x or not z then
@@ -746,6 +759,17 @@ local function followRoute(teamID, order, places, unitIDs, routes, groups)
 	end
 	Routes.NoteEnd(routes, unitIDs, x, z)
 	return route
+end
+
+---@param lastSeen McpLastSeen?
+---@return { x: integer, z: integer, seconds_ago: integer }?
+local function describeLastSeen(lastSeen)
+	return lastSeen
+		and {
+			x = math.floor(lastSeen.x),
+			z = math.floor(lastSeen.z),
+			seconds_ago = math.floor((Spring.GetGameFrame() - lastSeen.frame) / Game.gameSpeed),
+		}
 end
 
 ---@param teamID TeamID
@@ -781,7 +805,7 @@ local function giveOrder(teamID, order, groups, isKnownSite, routes)
 			return { ok = false, error = skipped }
 		end
 	end
-	local unitCount, err, details = giveToUnits(teamID, order, unitIDs)
+	local unitCount, err, details = giveToUnits(teamID, order, unitIDs, groups)
 	local interrupted, abandoned, keptBack, route, evading
 	if unitCount and not (COMMANDS[order.command] or {}).isState then
 		unitIDs = without(unitIDs, details and details.cannot_reach) -- these go on with what they had
@@ -792,14 +816,18 @@ local function giveOrder(teamID, order, groups, isKnownSite, routes)
 			-- the units still have their old orders, because the new ones are on their way to the simulation
 			abandoned = Unfinished.FindAbandoned(teamID, unitIDs, isKnownSite)
 		end
-		route = routes and followRoute(teamID, order, details and details.places, unitIDs, routes, groups)
+		local places = details and details.places
+		if details and details.lastSeen then
+			places = { { details.lastSeen.x, details.lastSeen.z } }
+		end
+		route = routes and followRoute(teamID, order, places, unitIDs, routes, groups)
 		if not order.queue then
 			Flight.Forget(unitIDs)
 		end
 		if order.flee then
 			Flight.Watch(teamID, unitIDs)
 		end
-		keptBack = findKeptBack(order, details and details.places, unitIDs, groups)
+		keptBack = findKeptBack(order, places, unitIDs, groups)
 		groups:onOrder(unitIDs, details and details.given or { isQueued = order.queue == true })
 		evading = groups:getEvading(unitIDs)
 		interrupted = groups:onDirectOrder(unitIDs, false)
@@ -817,6 +845,7 @@ local function giveOrder(teamID, order, groups, isKnownSite, routes)
 		evading = evading,
 		route = route,
 		launch = details and details.launch,
+		last_seen = details and describeLastSeen(details.lastSeen),
 		places = details and details.places,
 		resumed = details and details.resumed,
 		cannot_reach = details and details.cannot_reach,

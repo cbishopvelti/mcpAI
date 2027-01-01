@@ -6,12 +6,14 @@ local EnemyMemory = require("modules/mcp_bridge/enemy_memory")
 local Errands = require("modules/mcp_bridge/errands")
 local OrderMessage = require("modules/mcp_bridge/order_message")
 local OrderNames = require("modules/mcp_bridge/order_names")
+local Pursuits = require("modules/mcp_bridge/pursuits")
 local StandingOrders = require("modules/mcp_bridge/standing_orders")
 local Troops = require("modules/mcp_bridge/standing_orders/troops")
 local UnitKinds = require("modules/mcp_bridge/unit_kinds")
 
 local MAX_GROUPS = 50
 local MAX_NAME_LENGTH = 40
+local MOST = 0.8 -- share of a group within its `spread`
 local NO_ORDER = "none"
 -- Each has all of the group go somewhere, so a group can have only one.
 local POSTS = { "defend", "attack_when_gathered", "scout" }
@@ -49,6 +51,7 @@ local KINDS, SEQUENCE = StandingOrders.KINDS, StandingOrders.SEQUENCE
 ---@field private calls table<UnitID, McpCallForHelp> since the last turn, by the builder that was hit or the enemy that hit from afar
 ---@field private groupByUnitID table<UnitID, McpGroup> a unit is in one group at most
 ---@field private errands McpErrands of all units of the team, also of those in no group
+---@field private pursuits McpPursuits likewise
 local Groups = {}
 Groups.__index = Groups
 
@@ -61,16 +64,25 @@ end
 ---@param teamID TeamID
 ---@return McpGroups
 function Groups.new(teamID)
-	return setmetatable(
-		{ teamID = teamID, groups = {}, groupByUnitID = {}, calls = {}, errands = Errands.new() },
-		Groups
-	)
+	return setmetatable({
+		teamID = teamID,
+		groups = {},
+		groupByUnitID = {},
+		calls = {},
+		errands = Errands.new(),
+		pursuits = Pursuits.new(teamID),
+	}, Groups)
 end
 
 ---For a saved game.
 ---@return table state shares its tables with these groups
 function Groups:export()
-	return { groups = self.groups, groupByUnitID = self.groupByUnitID, errands = self.errands:export() }
+	return {
+		groups = self.groups,
+		groupByUnitID = self.groupByUnitID,
+		errands = self.errands:export(),
+		pursuits = self.pursuits:export(),
+	}
 end
 
 ---Takes the place of all groups. Which of them have a script is for the scripts to say.
@@ -78,6 +90,7 @@ end
 function Groups:import(state)
 	self.groups, self.groupByUnitID = state.groups, state.groupByUnitID
 	self.errands:import(state.errands)
+	self.pursuits:import(state.pursuits)
 	for _, group in pairs(self.groups) do
 		group.isScripted = nil
 	end
@@ -205,6 +218,24 @@ function Groups:getTroops(group)
 	}
 end
 
+---How far the units are from the middle of them all.
+---@param places { x: number, z: number }[]
+---@param x number
+---@param z number
+---@return integer? spread within which most of them are, nil for a single unit
+---@return integer? farthest
+local function measureSpread(places, x, z)
+	if not places[2] then
+		return nil
+	end
+	local distances = {}
+	for i, place in ipairs(places) do
+		distances[i] = math.sqrt(math.distance2dSquared(place.x, place.z, x, z))
+	end
+	table.sort(distances)
+	return math.floor(distances[math.ceil(#distances * MOST)] + 0.5), math.floor(distances[#distances] + 0.5)
+end
+
 ---@private
 ---@param group McpGroup
 ---@param withUnitIDs boolean lists the units by type, instead of counting them
@@ -214,7 +245,7 @@ function Groups:describe(group, withUnitIDs)
 	local troops = self:getTroops(group)
 	local units, currentOrders = {}, {}
 	local count, sumHealth, sumX, sumZ = 0, 0, 0, 0
-	local onDirectOrders = {}
+	local onDirectOrders, places = {}, {}
 	for _, unitID in ipairs(table.sortedKeys(group.members)) do
 		if group.members[unitID].direct then
 			onDirectOrders[#onDirectOrders + 1] = unitID
@@ -233,8 +264,10 @@ function Groups:describe(group, withUnitIDs)
 		local health, maxHealth = Spring.GetUnitHealth(unitID)
 		local x, _, z = Spring.GetUnitPosition(unitID)
 		count = count + 1
+		places[count] = { x = x, z = z }
 		sumHealth, sumX, sumZ = sumHealth + health / maxHealth, sumX + x, sumZ + z
 	end
+	local spread, farthest = measureSpread(places, sumX / count, sumZ / count)
 	local standingOrders = {}
 	for kind, order in pairs(group.orders) do
 		standingOrders[kind] = KINDS[kind].describe(troops, order)
@@ -245,6 +278,8 @@ function Groups:describe(group, withUnitIDs)
 		health = sumHealth / count < 0.995 and math.floor(sumHealth / count * 100 + 0.5) / 100 or nil,
 		x = count > 0 and math.floor(sumX / count) or nil,
 		z = count > 0 and math.floor(sumZ / count) or nil,
+		spread = spread,
+		farthest = farthest,
 		orders = currentOrders,
 		join_from = group.factoryIDs[1] and group.factoryIDs or nil,
 		join_kind = group.factoryIDs[1] and group.joinKind or nil,
@@ -295,6 +330,9 @@ end
 
 ---To be called once a second.
 function Groups:tick()
+	self.pursuits:tick(function(unitID)
+		return self:isOwnUnit(unitID)
+	end, self.callbacks.enemies, (Spring.GetGameFrame()))
 	self:answerCalls()
 	for _, name in ipairs(table.sortedKeys(self.groups)) do
 		local group = self.groups[name]
@@ -431,7 +469,17 @@ end
 ---@param unitIDs UnitID[]
 ---@param order { commandID: integer?, params: number[]?, isQueued: boolean?, isTogether: boolean?, isCommitted: boolean? }
 function Groups:onOrder(unitIDs, order)
-	self.errands:add(unitIDs, order, (Spring.GetGameFrame()))
+	local frame = Spring.GetGameFrame()
+	self.errands:add(unitIDs, order, frame)
+	local isOnTarget = order.commandID == CMD.ATTACK and order.params[2] == nil
+	self.pursuits:add(unitIDs, isOnTarget and order.params[1] or nil, order.isQueued, frame)
+end
+
+---Where an enemy was that the team has lost from sight.
+---@param targetID any
+---@return McpLastSeen?
+function Groups:findLastSeen(targetID)
+	return Pursuits.FindLast(self.teamID, targetID, self.callbacks.enemies)
 end
 
 ---To be called once a second.
