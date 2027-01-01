@@ -52,6 +52,7 @@ end
 local function getFollowers(troops)
 	return table.filterArray(troops.members, function(member)
 		return not member.retreat
+			and not member.evade
 			and member.withdraw ~= "overruled"
 			and not (member.direct and member.direct.isByPerson)
 			and not troops.isCommitted(member.unitID)

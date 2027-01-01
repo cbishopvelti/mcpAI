@@ -12,20 +12,25 @@ describe("MCP routes", function()
 	local queue ---@type table[]
 	local advantage ---@type number?
 	local weighed ---@type integer how many enemies
+	local isOpen ---@type boolean whether units can leave the path
 
 	before_each(function()
 		units = { [11] = { def = COMMANDER, x = 0, z = 0 } }
 		memories, visible, remembered, queue, searches = {}, {}, {}, {}, {}
-		path, advantage, weighed = nil, 0.5, 0
+		path, advantage, weighed, isOpen = nil, 0.5, 0, false
 		local function walker(name, metalCost)
 			return { name = name, speed = 40, metalCost = metalCost, moveDef = { name = "bot" }, range = 300 }
 		end
 		local env = SpecEnv.new({
 			GG = {},
-			Game = { gameSpeed = 30 },
+			Game = { gameSpeed = 30, mapSizeX = 8192, mapSizeZ = 8192 },
+			Script = {},
+			CallAsTeam = function(_, call, ...)
+				return call(...)
+			end,
 			UnitDefs = {
 				[COMMANDER] = walker("armcom", 2700),
-				[BUILDER] = walker("armck", 110),
+				[BUILDER] = table.merge(walker("armck", 110), { buildDistance = 130 }),
 				[SCOUT] = walker("armflea", 20),
 				[PLANE] = { name = "armthund", speed = 200, canFly = true, metalCost = 150, range = 0 },
 				[TURRET] = { name = "corllt", speed = 0, range = 400 },
@@ -70,6 +75,9 @@ describe("MCP routes", function()
 				GetUnitCommands = function()
 					return queue
 				end,
+				TestMoveOrder = function()
+					return isOpen
+				end,
 				IsPosInLos = function()
 					return false
 				end,
@@ -95,8 +103,8 @@ describe("MCP routes", function()
 		end,
 	}
 
-	local function check(x, z, unitIDs)
-		return routes.Check(MY_TEAM, routes.NewPlan(enemies), unitIDs or { 11 }, x, z, false)
+	local function check(x, z, unitIDs, wish)
+		return routes.Check(MY_TEAM, routes.NewPlan(enemies), unitIDs or { 11 }, x, z, wish or { isQueued = false })
 	end
 
 	it("says nothing of a way without danger", function()
@@ -142,6 +150,52 @@ describe("MCP routes", function()
 		assert.same({ length = 1000, direct = 2000, stops_at = { 1000, 0 } }, check(2000, 0))
 	end)
 
+	it("sends units around enemies, and tells what is left of the danger", function()
+		isOpen = true
+		memories = { { unitID = 1, defID = TURRET, x = 2000, z = 0 } }
+		local route, ways = check(4000, 0)
+		assert.same({ corllt = 1 }, route.avoids)
+		assert.is_nil(route.enemies)
+		assert.equal(4000, route.shortest)
+		assert.is_true(route.length > 4000)
+		assert.same({ 11 }, ways[1].unitIDs)
+		assert.is_true(#ways[1].waypoints > 0)
+
+		-- one waits at the goal
+		memories[2] = { unitID = 2, defID = TURRET, x = 4000, z = 300 }
+		route = check(4000, 0)
+		assert.same({ { corllt = 1 }, { corllt = 1 } }, { route.avoids, route.enemies })
+	end)
+
+	it("keeps to the shortest way when asked, when strong enough, or when the group may not leave its area", function()
+		isOpen = true
+		memories = { { unitID = 1, defID = TURRET, x = 2000, z = 0 } }
+		local route, ways = check(4000, 0, nil, { isShortest = true })
+		assert.same({ corllt = 1 }, route.enemies)
+		assert.same({}, ways)
+		route, ways = check(4000, 0, nil, {
+			mayGo = function()
+				return false
+			end,
+		})
+		assert.same({ corllt = 1 }, route.enemies)
+		assert.same({}, ways)
+		advantage = 2
+		route, ways = check(4000, 0)
+		assert.is_nil(route)
+		assert.same({}, ways)
+	end)
+
+	it("tells builders of danger only, and not of what starts beyond where they stop", function()
+		units[11].def = BUILDER
+		path = { { 0, 0, 3000 }, { 2000, 0, 3000 }, { 2000, 0, 0 } }
+		assert.is_nil(check(2000, 0, nil, { isWork = true }))
+		path, memories = nil, { { unitID = 1, defID = TURRET, x = 4300, z = 0 } } -- covers the last 100 elmos
+		assert.is_nil(check(4000, 0, nil, { isWork = true }))
+		memories[1].x = 4000
+		assert.same({ corllt = 1 }, check(4000, 0, nil, { isWork = true }).enemies)
+	end)
+
 	it("spares scouts the warning", function()
 		units[11].def = SCOUT
 		memories = { { unitID = 1, defID = TURRET, x = 2000, z = 0 } }
@@ -163,17 +217,17 @@ describe("MCP routes", function()
 	it("starts a queued order where the one before it ends, and searches the same path once", function()
 		local plan = routes.NewPlan(enemies)
 		queue = { { params = { 700, 0, 800 } } }
-		routes.Check(MY_TEAM, plan, { 11 }, 4000, 0, true)
-		routes.Check(MY_TEAM, plan, { 11 }, 4000, 0, true)
+		routes.Check(MY_TEAM, plan, { 11 }, 4000, 0, { isQueued = true })
+		routes.Check(MY_TEAM, plan, { 11 }, 4000, 0, { isQueued = true })
 		routes.NoteEnd(plan, { 11 }, 4000, 0)
-		routes.Check(MY_TEAM, plan, { 11 }, 5000, 0, true)
+		routes.Check(MY_TEAM, plan, { 11 }, 5000, 0, { isQueued = true })
 		assert.same({ { 700, 800, 4000, 0 }, { 4000, 0, 5000, 0 } }, searches)
 	end)
 
 	it("ends the search after so many paths", function()
 		local plan = routes.NewPlan(enemies)
 		for i = 1, 30 do
-			routes.Check(MY_TEAM, plan, { 11 }, i * 100, 0, false)
+			routes.Check(MY_TEAM, plan, { 11 }, i * 100, 0, { isQueued = false })
 		end
 		assert.equal(20, #searches)
 	end)

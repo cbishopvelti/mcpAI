@@ -116,7 +116,12 @@ function Reclaim.tick(troops, order)
 			order.trips[builderID] = { wrecks = trip, frame = troops.frame }
 			troops.isTaken[builderID] = true
 			for i, wreck in ipairs(trip) do
-				troops.command({ builderID }, CMD.RECLAIM, { Game.maxUnits + wreck.featureID }, i > 1)
+				troops.command(
+					{ builderID },
+					CMD.RECLAIM,
+					{ Game.maxUnits + wreck.featureID },
+					i > 1 and { "shift" } or nil
+				)
 			end
 		end
 	end

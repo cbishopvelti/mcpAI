@@ -159,27 +159,37 @@ function overview.GetPath(teamID, unitID, x, z, enemies)
 		return nil, "This game has path finding switched off on this version of the engine. Units still find their way"
 	end
 	local from = { Spring.GetUnitPosition(unitID) }
-	local points = Routes.Find(unitDef, from, { x, Spring.GetGroundHeight(x, z), z })
+	local goal = { x, Spring.GetGroundHeight(x, z), z }
+	local points = Routes.Find(unitDef, from, goal)
 	if not points then
 		return { reachable = false }
 	end
 	local last = points[#points]
-	local length = Routes.GetLength(points)
-	local threats = Routes.FindThreats(teamID, unitDef, points, enemies)
-	local function count(areBuildings)
-		return Routes.CountByName(table.filterArray(threats, function(threat)
-			return threat.isBuilding == areBuildings
-		end))
+	local found = Routes.GetEnemies(teamID, unitDef.canFly or false, enemies)
+	local function describe(way)
+		local length = Routes.GetLength(way)
+		local threats = Routes.PickThreats(found, way)
+		local function count(areBuildings)
+			return Routes.CountByName(table.filterArray(threats, function(threat)
+				return threat.isBuilding == areBuildings
+			end))
+		end
+		return {
+			length = math.floor(length + 0.5),
+			seconds = math.floor(length / unitDef.speed + 0.5),
+			waypoints = pickWaypoints(way),
+			guns = count(true),
+			troops = count(false),
+			unseen = getUnseenShare(way),
+		}
 	end
-	return {
-		reachable = math.distance2dSquared(last[1], last[3], x, z) <= ARRIVED * ARRIVED,
-		length = math.floor(length + 0.5),
-		seconds = math.floor(length / unitDef.speed + 0.5),
-		waypoints = pickWaypoints(points),
-		guns = count(true),
-		troops = count(false),
-		unseen = getUnseenShare(points),
-	}
+	local path = describe(points)
+	path.reachable = math.distance2dSquared(last[1], last[3], x, z) <= ARRIVED * ARRIVED
+	if path.guns or path.troops then
+		local _, detour = Routes.FindDetour(unitDef, from, goal, points, found)
+		path.detour = detour and describe(detour)
+	end
+	return path
 end
 
 return overview

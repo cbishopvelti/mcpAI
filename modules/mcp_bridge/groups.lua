@@ -16,7 +16,7 @@ local NO_ORDER = "none"
 -- Each has all of the group go somewhere, so a group can have only one.
 local POSTS = { "defend", "attack_when_gathered", "scout" }
 -- The standing orders that a group keeps while a script commands it.
-local BESIDE_SCRIPTS = { retreat = true, withdraw = true, avoid_guns = true, stay_within = true }
+local BESIDE_SCRIPTS = { retreat = true, withdraw = true, avoid_guns = true, stay_within = true, evade = true }
 -- After its direct order a unit stays idle for so long before the group has it back, so that another order can follow.
 local RETURN_FRAMES = 5 * Game.gameSpeed
 -- A person may have put it there on purpose, and is slower.
@@ -37,6 +37,7 @@ local KINDS, SEQUENCE = StandingOrders.KINDS, StandingOrders.SEQUENCE
 ---@class McpGroupsCallbacks
 ---@field isIdle fun(unitID: UnitID): boolean
 ---@field record fun(event: table)
+---@field enemies McpEnemyGroups
 ---@field findFront fun(unitIDs: UnitID[]): number?, number?
 ---@field assess fun(unitIDs: UnitID[], x: number, z: number, areAllThere: boolean?): McpOdds
 ---@field onReturned fun(group: string, unitIDs: UnitID[]) called when a group with a script has units back, or gets more
@@ -148,6 +149,7 @@ function Groups:getTroops(group)
 		orders = group.orders,
 		isTaken = {},
 		isIdle = self.callbacks.isIdle,
+		enemies = self.callbacks.enemies,
 		findFront = self.callbacks.findFront,
 		assess = self.callbacks.assess,
 		isCommitted = function(unitID)
@@ -172,13 +174,13 @@ function Groups:getTroops(group)
 			event.group = group.name
 			self.callbacks.record(event)
 		end,
-		command = function(unitIDs, commandID, params, isQueued)
+		command = function(unitIDs, commandID, params, options)
 			Spring.SendLuaRulesMsg(OrderMessage.Encode({
 				teamID = self.teamID,
 				unitIDs = unitIDs,
 				commandID = commandID,
 				params = params,
-				options = isQueued and { "shift" } or {},
+				options = options or {},
 			}))
 		end,
 		report = function(kind, unitName, x, z)
@@ -269,7 +271,7 @@ function Groups:takeBack(group)
 			direct.idleFrame = direct.idleFrame or frame
 			if frame - direct.idleFrame >= (direct.isByPerson and RETURN_FRAMES_PERSON or RETURN_FRAMES) then
 				Troops.TakeBack(member)
-				if not member.retreat and not member.withdraw then
+				if not member.retreat and not member.withdraw and not member.evade then
 					returned[#returned + 1] = unitID
 				end
 			end
@@ -476,6 +478,16 @@ function Groups:onDirectOrder(unitIDs, isByPerson)
 	return table.sortedKeys(interrupted)
 end
 
+---@param unitIDs UnitID[]
+---@return UnitID[]? evading those that run from enemies, and carry out orders only after that
+function Groups:getEvading(unitIDs)
+	local evading = table.filterArray(unitIDs, function(unitID)
+		local group = self.groupByUnitID[unitID]
+		return group ~= nil and group.members[unitID].evade ~= nil and not self.errands:isCommitted(unitID)
+	end)
+	return evading[1] and evading or nil
+end
+
 ---@param unitID UnitID
 ---@return string? name of its group
 function Groups:getName(unitID)
@@ -549,7 +561,7 @@ function Groups:getScripted(name)
 		for _, unitID in ipairs(table.sortedKeys(group.members)) do
 			local member = group.members[unitID]
 			local isTurningBack = (member.heldBy or member.turnedBackFrame) and not self.callbacks.isIdle(unitID)
-			local isLeaving = member.retreat or member.withdraw or isTurningBack
+			local isLeaving = member.retreat or member.withdraw or member.evade or isTurningBack
 			if self:isOwnUnit(unitID) and not isLeaving and not member.direct then
 				unitIDs[#unitIDs + 1] = unitID
 			end

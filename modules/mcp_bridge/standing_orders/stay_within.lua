@@ -35,7 +35,7 @@ end
 function StayWithin.tick(troops, order)
 	for _, member in ipairs(troops.members) do
 		local isWithPerson = member.direct and member.direct.isByPerson
-		local isAway = member.retreat == "away" or member.withdraw == "away"
+		local isAway = member.retreat == "away" or member.withdraw == "away" or member.evade
 		if isAway or isWithPerson or not Troops.GetType(member.unitID).isMobile then
 			member.turnedBackFrame = nil
 		elseif Troops.IsUnitInBounds(troops.orders, member.unitID) then

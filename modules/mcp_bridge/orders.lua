@@ -258,10 +258,23 @@ local COMMANDS = {
 	priority = { id = GameCMD.PRIORITY, read = readPriority, isState = true, suits = hasPriority },
 }
 
+-- The units go around enemies to these. The other commands are for fights, or follow another unit.
+local SAFE_WAY = {
+	move = true,
+	build = true,
+	repair = true,
+	reclaim = true,
+	resurrect = true,
+	capture = true,
+	load = true,
+	unload = true,
+}
+
 -- What an order may ask for beyond the command, and the commands that take it.
 local MANNERS = {
 	together = { move = true, fight = true },
 	commit = { move = true, fight = true, attack = true },
+	shortest = SAFE_WAY,
 }
 
 ---@param order table
@@ -682,28 +695,56 @@ local function without(unitIDs, leftOut)
 	return rest
 end
 
+---Sends the units to places on their way, before they carry out the order that they just got.
+---@param teamID TeamID
+---@param detour { unitIDs: UnitID[], waypoints: number[][] }
+---@param orderCount integer how many orders that was
+local function takeDetour(teamID, detour, orderCount)
+	for _, waypoint in ipairs(detour.waypoints) do
+		-- a negative place counts from the end of the queue
+		local params = { -orderCount - 1, CMD.MOVE, 0, waypoint[1], waypoint[2], waypoint[3] }
+		send(teamID, detour.unitIDs, CMD.INSERT, params, { "alt" })
+	end
+end
+
 ---@param teamID TeamID
 ---@param order table one that was given
 ---@param places integer[][]? of its buildings
 ---@param unitIDs UnitID[]
 ---@param routes McpRoutePlan
----@return table? route what is wrong with the way of a `move`. The other commands are for fights, or have work to do there
-local function followRoute(teamID, order, places, unitIDs, routes)
-	local x, z = order.x, order.z
-	local isMove = order.command == "move"
-	local route = isMove and Routes.Check(teamID, routes, unitIDs, x, z, order.queue or false) or nil
-	if places then
-		x, z = places[#places][1], places[#places][2]
-	elseif order.target_id then
-		local _
+---@param groups McpGroups
+---@return table? route what the client should know of the way
+local function followRoute(teamID, order, places, unitIDs, routes, groups)
+	local x, z, _ = order.x, order.z, nil
+	if order.target_id then
 		x, _, z = Spring.GetUnitPosition(order.target_id)
 	elseif order.feature_id then
-		local _
 		x, _, z = Spring.GetFeaturePosition(order.feature_id)
+	elseif places then
+		x, z = places[1][1], places[1][2]
 	end
-	if x and z then
-		Routes.NoteEnd(routes, unitIDs, x, z)
+	if not x or not z then
+		return nil
 	end
+	local route
+	if SAFE_WAY[order.command] then
+		local detours
+		route, detours = Routes.Check(teamID, routes, unitIDs, x, z, {
+			isQueued = order.queue == true,
+			isWork = order.command ~= "move",
+			isShortest = order.shortest == true,
+			mayGo = function(unitID, toX, toZ)
+				return groups:mayGo(unitID, toX, toZ)
+			end,
+		})
+		for _, detour in ipairs(detours) do
+			takeDetour(teamID, detour, places and #places or 1)
+		end
+	end
+	if places then
+		x, z = places[#places][1], places[#places][2]
+	end
+	Routes.NoteEnd(routes, unitIDs, x, z)
 	return route
 end
 
@@ -741,7 +782,7 @@ local function giveOrder(teamID, order, groups, isKnownSite, routes)
 		end
 	end
 	local unitCount, err, details = giveToUnits(teamID, order, unitIDs)
-	local interrupted, abandoned, keptBack, route
+	local interrupted, abandoned, keptBack, route, evading
 	if unitCount and not (COMMANDS[order.command] or {}).isState then
 		unitIDs = without(unitIDs, details and details.cannot_reach) -- these go on with what they had
 		if not order.queue and not order.finish_first then
@@ -751,7 +792,7 @@ local function giveOrder(teamID, order, groups, isKnownSite, routes)
 			-- the units still have their old orders, because the new ones are on their way to the simulation
 			abandoned = Unfinished.FindAbandoned(teamID, unitIDs, isKnownSite)
 		end
-		route = routes and followRoute(teamID, order, details and details.places, unitIDs, routes)
+		route = routes and followRoute(teamID, order, details and details.places, unitIDs, routes, groups)
 		if not order.queue then
 			Flight.Forget(unitIDs)
 		end
@@ -760,6 +801,7 @@ local function giveOrder(teamID, order, groups, isKnownSite, routes)
 		end
 		keptBack = findKeptBack(order, details and details.places, unitIDs, groups)
 		groups:onOrder(unitIDs, details and details.given or { isQueued = order.queue == true })
+		evading = groups:getEvading(unitIDs)
 		interrupted = groups:onDirectOrder(unitIDs, false)
 		interrupted = interrupted[1] and interrupted or nil
 	end
@@ -772,6 +814,7 @@ local function giveOrder(teamID, order, groups, isKnownSite, routes)
 		taken_from = isEndless and interrupted or nil,
 		abandoned = abandoned,
 		kept_back = keptBack,
+		evading = evading,
 		route = route,
 		launch = details and details.launch,
 		places = details and details.places,

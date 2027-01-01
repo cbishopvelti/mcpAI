@@ -359,6 +359,7 @@ local function newView(seat)
 			return isIdle(unitID) and not combatMicro:isAway(unitID)
 		end,
 		record = record,
+		enemies = enemyGroups,
 		findFront = function(unitIDs)
 			return Strength.FindFront(teamID, unitIDs, enemyGroups)
 		end,

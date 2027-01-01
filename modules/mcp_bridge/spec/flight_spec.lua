@@ -2,7 +2,7 @@ local SpecEnv = VFS.Include("spec/support/spec_env.lua")
 
 local MY_TEAM = 0
 local BUILDER, TURRET, FACTORY, BOT = 1, 2, 3, 4
-local MOVE, RECLAIM, REMOVE, INSERT, META = 10, 90, 2, 1, 4
+local MOVE, RECLAIM, REPAIR, REMOVE, INSERT, META = 10, 90, 40, 2, 1, 4
 local ID = 11
 
 describe("MCP builders that flee", function()
@@ -170,9 +170,15 @@ describe("MCP builders that flee", function()
 		assert.same({ { REMOVE, { 7, 6, 8 } } }, tick(31))
 	end)
 
-	it("lets go of units with other orders", function()
+	it("sends them off on their way around enemies too", function()
 		contacts = { { unitID = 1, defID = BOT, x = 4900, z = 1000 } }
 		queue = { { id = MOVE, tag = 1, params = { 1, 0, 1 }, options = {} }, queue[1] }
+		assert.same({ moveTo(1150, 1000) }, tick())
+	end)
+
+	it("lets go of units with other orders", function()
+		contacts = { { unitID = 1, defID = BOT, x = 4900, z = 1000 } }
+		queue = { { id = REPAIR, tag = 1, params = { 1 }, options = {} }, queue[1] }
 		assert.same({}, tick()) -- the reclaiming comes later
 		assert.is_table(flight.Export(MY_TEAM)[ID])
 		queue = {}

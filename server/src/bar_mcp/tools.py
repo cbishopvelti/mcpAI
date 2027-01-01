@@ -47,6 +47,7 @@ EventName = Literal[
 StandingOrder = Literal[
     "retreat",
     "withdraw",
+    "evade",
     "attack_when_gathered",
     "defend",
     "scout",
@@ -123,12 +124,13 @@ class GetOverview(Params):
 
 
 class GetPath(Params):
-    """How far a place is for a unit of yours, whether it can get there, and which known enemy guns cover the way.
+    """How far a place is for a unit of yours, whether it can get there, and which known enemy guns cover the shortest way.
 
     `seconds` is the time at full speed. When `reachable` is false, the last of the `waypoints` is as near as it gets.
     `guns` are enemy buildings and `troops` armies seen lately. For aircraft both have only what is made to hit them, so
     check the way before you send bombers. `unseen` is the share of the way, from 0 to 1, that you do not see now: there
-    may be more that you do not know of, so scout it first.
+    may be more that you do not know of, so scout it first. `detour` is the way around these enemies that a `move` takes, unless the
+    unit beats them; without it, there is none.
     """
 
     unit_id: int
@@ -287,6 +289,7 @@ class Order(Params):
         Literal["hold_fire", "return_fire", "fire_at_will", "hold_position", "maneuver", "roam", "low", "normal", "high"] | None
     ) = None
     enabled: bool | None = None
+    shortest: Annotated[bool | None, Field(description="For move, and work such as build: not around enemies")] = None
     flee: Annotated[bool | None, Field(description="For reclaim: the builders run from enemies, and go on once it is calm")] = None
 
 
@@ -339,16 +342,22 @@ class GiveOrders(ActingParams):
     `abandoned` lists half-built buildings that nobody builds any more because of the order, and that will decay. Unless
     you meant that, have a builder `repair` its `unit_id`. `finish_first: true` avoids it.
 
-    `route` warns of the way of a `move`, which goes on all the same. `length` against `direct` shows a detour. `enemies` are those
-    you know of that can fire at the units on the way, `advantage` is theirs over all of them as in compare_strength, and
-    `danger_at` where it begins. `stops_at` is where they stop, because there is no way to the place. Unless you accept that, stop them or lead
-    them around with queued moves; get_path has the whole way. No `route` means that you know of no danger, not that there is none.
+    With move, build, repair, reclaim, resurrect, capture, load and unload, units go around the enemies you know of, when these are too strong for them and
+    there is a way around. `route` then has what it `avoids`, and its `length` against the `shortest`. They do not turn off for enemies that show up
+    later. `shortest: true` has them go straight through.
+
+    `route` also warns, but the order goes on all the same: `enemies` are those that still can fire at the units on the way,
+    `advantage` is that of the units over all of them as in compare_strength, and `danger_at` where it begins. For a `move`, `stops_at` is where they
+    stop, because there is no way to the place, and `length` against `direct` shows a long way. Unless you accept that, stop them.
+    No `route` means that you know of no danger, not that there is none.
 
     `commit: true`, for a move, fight or attack, means that they go through with it: they do not fall back from enemies that outrange
-    them, nor do withdraw, retreat and avoid_guns call them off. Give it when the attack is worth losing them.
+    them, nor do withdraw, evade, retreat and avoid_guns call them off. Give it when the attack is worth losing them.
 
     `kept_back` lists the units that turn back before they get there, because their group has `stay_within`. Cancel that
     or `remove` them if you mean it.
+
+    `evading` lists the units that run from enemies, because their group has `evade`. They carry out the order once it is calm.
 
     To chain orders for a unit, such as several buildings, set `queue: true` on all but the first. Queueing an order the
     unit already has cancels it. Units that have died are left out, and the result lists them in `skipped`; the others
@@ -461,6 +470,14 @@ class AvoidGuns(Params):
     ] = None
 
 
+class Evade(Params):
+    """A member runs from enemies that are too strong for it before they fire, and cloaks if it can: for your commander."""
+
+    x: Annotated[float | None, Field(description="A safe place. Default: the nearest safe turret or factory")] = None
+    z: float | None = None
+    cloak: Annotated[bool | None, Field(description="Default true, with energy to spare")] = None
+
+
 class StayWithin(Params):
     """The members never leave this area, such as a commander the base: at its edge they turn back."""
 
@@ -527,6 +544,9 @@ class SetGroup(ActingParams):
     - withdraw: give it to every army, because one that meets a stronger enemy is dead before you can answer. It goes
       before your direct orders, but not the player's. While the group withdraws, orders to the `group` leave its units out. To
       send them anyway, give `commit: true` or `unit_ids`, or cancel it. attack_when_gathered and defend hold back until `advantage` is a quarter above `below`.
+    - evade: give it to your commander, in a group of its own, because it can be dead before you have read of a threat. It goes before your
+      direct orders, but not the player's. The unit keeps its orders and goes on with them after 15 seconds of calm, or drops them when enemies
+      are still there after 90. An order with `commit: true` goes ahead.
     - attack_when_gathered: with `join_from` and `repeat`, a factory sends one wave after another.
     - avoid_guns: a `fight` or `attack` that leads to a place within the gun's reach is an assault, and goes ahead.
     - stay_within: goes before your own orders, but not the player's. Units still build and shoot across the edge.
@@ -552,6 +572,7 @@ class SetGroup(ActingParams):
     ] = None
     retreat: Retreat | None = None
     withdraw: Withdraw | None = None
+    evade: Evade | None = None
     attack_when_gathered: AttackWhenGathered | None = None
     defend: Defend | None = None
     scout: Scout | None = None
@@ -603,7 +624,7 @@ class RunScript(ActingParams):
 
     It sees what you see and commands only its group. Direct orders, yours or the player's, go first: they borrow a
     unit, which goes back to the script's last order when it is done. While all units are away, the script pauses. The
-    group keeps retreat, withdraw, avoid_guns and stay_within, and no
+    group keeps retreat, withdraw, evade, avoid_guns and stay_within, and no
     other standing orders.
     """
 

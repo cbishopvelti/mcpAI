@@ -160,6 +160,24 @@ describe("MCP bridge groups", function()
 						return order and ({ [MOVE] = "move", [FIGHT] = "fight" })[order.id] or nil
 					end,
 				},
+				-- has a spec of its own
+				["modules/mcp_bridge/standing_orders/evade.lua"] = {
+					read = function()
+						return {}
+					end,
+					start = function(troops)
+						for _, member in ipairs(troops.members) do
+							member.evade = { sinceFrame = 0 }
+						end
+					end,
+					tick = function() end,
+					describe = function()
+						return {}
+					end,
+					isStandingBy = function(member)
+						return member.evade ~= nil
+					end,
+				},
 				["modules/mcp_bridge/build_sites.lua"] = { Remember = function() end },
 				["modules/mcp_bridge/reach.lua"] = {
 					GetNearestPlace = function(unitID, places)
@@ -1069,6 +1087,19 @@ describe("MCP bridge groups", function()
 			assert.is_nil(groups:set({ group = "eyes", scout = { every = 1 } }))
 			assert.is_nil(groups:set({ group = "eyes", defend = { x = 5, z = 5, radius = 5 } }))
 		end)
+	end)
+
+	it("has the other standing orders leave units alone that run from enemies, and tells of them", function()
+		addUnit(11, TANK, 100, 2000)
+		addUnit(12, TANK, 100, 2000)
+		set({ group = "boss", add = { 11 }, evade = {}, defend = { x = 3000, z = 2000, radius = 500 } })
+		assert.same({}, tick(3))
+		assert.is_true(groups:isStandingBy(11))
+		assert.same({ 11 }, groups:getEvading({ 11, 12 }))
+		assert.is_nil(groups:getEvading({ 12 }))
+		-- an order that they are to go through with goes first
+		groups:onOrder({ 11 }, { commandID = MOVE, params = { 1, 0, 1 }, isCommitted = true })
+		assert.is_nil(groups:getEvading({ 11 }))
 	end)
 
 	describe("avoid guns", function()

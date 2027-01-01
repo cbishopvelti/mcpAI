@@ -6,6 +6,7 @@ local TANK, PLANE, TURRET, FLAK, SILO, SOLAR, LASER = 1, 2, 3, 4, 5, 6, 7
 describe("MCP bridge overview", function()
 	local overview ---@type table
 	local memories ---@type table[]
+	local isOpen ---@type boolean whether the whole map is flat
 	local path ---@type number[][]?
 	local seen ---@type fun(x: number): boolean
 	local getHeight, getSlope ---@type (fun(x: number, z: number): number), (fun(x: number, z: number): number)
@@ -15,7 +16,7 @@ describe("MCP bridge overview", function()
 	end
 
 	before_each(function()
-		memories, path = {}, nil
+		memories, path, isOpen = {}, nil, false
 		seen = function()
 			return true
 		end
@@ -26,7 +27,7 @@ describe("MCP bridge overview", function()
 			return 0
 		end
 		local function makeUnitDef(name, fields)
-			local unitDef = { name = name, speed = 0, weapons = {}, moveDef = {} }
+			local unitDef = { name = name, speed = 0, weapons = {}, moveDef = { name = "bot" } }
 			for key, value in pairs(fields) do
 				unitDef[key] = value
 			end
@@ -59,6 +60,10 @@ describe("MCP bridge overview", function()
 					end,
 				},
 			},
+			Script = {},
+			CallAsTeam = function(_, call, ...)
+				return call(...)
+			end,
 			Spring = {
 				GetGameFrame = function()
 					return 0
@@ -78,7 +83,17 @@ describe("MCP bridge overview", function()
 				GetUnitPosition = function()
 					return 0, 10, 0
 				end,
-				RequestPath = function()
+				TestMoveOrder = function()
+					return isOpen
+				end,
+				RequestPath = function(_, _, _, _, x, y, z)
+					if isOpen then
+						return {
+							GetPathWayPoints = function()
+								return { { x, y, z } }
+							end,
+						}
+					end
 					return path and {
 						GetPathWayPoints = function()
 							return path
@@ -128,6 +143,16 @@ describe("MCP bridge overview", function()
 			waypoints = { { 500, 0 }, { 1000, 0 }, { 1000, 500 } },
 			guns = { corllt = 1 },
 		}, overview.GetPath(MY_TEAM, TANK, 1000, 500))
+	end)
+
+	it("shows the detour that a move takes around guns", function()
+		isOpen = true
+		remember(TURRET, 1000, 200)
+		local result = overview.GetPath(MY_TEAM, TANK, 2000, 200)
+		assert.are.same({ corllt = 1 }, result.guns)
+		assert.is_nil(result.detour.guns)
+		assert.is_true(result.detour.length > result.length)
+		assert.is_nil(overview.GetPath(MY_TEAM, TANK, 300, 200).detour)
 	end)
 
 	it("says when a place cannot be reached, and how near the path gets", function()

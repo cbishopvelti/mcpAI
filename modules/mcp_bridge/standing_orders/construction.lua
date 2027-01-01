@@ -110,6 +110,7 @@ function Construction.GetFree(troops, canDo)
 			and not unitType.isFactory
 			and not member.retreat
 			and not member.withdraw
+			and not member.evade
 			and not troops.isTaken[unitID]
 			and troops.isIdle(unitID)
 		then
@@ -136,7 +137,7 @@ end
 local function send(troops, site, builderID, isQueued)
 	local x, y, z = Spring.Pos2BuildPos(site.defID, site.x, Spring.GetGroundHeight(site.x, site.z), site.z, site.facing)
 	BuildSites.Remember({ builderID }, { defID = site.defID, x = x, z = z, facing = site.facing })
-	troops.command({ builderID }, -site.defID, { x, y, z, site.facing }, isQueued)
+	troops.command({ builderID }, -site.defID, { x, y, z, site.facing }, isQueued and { "shift" } or nil)
 end
 
 ---@param troops McpTroops
