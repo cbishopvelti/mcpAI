@@ -1,11 +1,27 @@
--- What a player can tell of an enemy that hits a unit from out of sight: where the shots come from, roughly, and that the
--- shooter stands beyond what the team sees there.
+-- What a player can tell of an enemy that hits a unit from out of sight: where the shots come from, roughly, what they are, and that
+-- the shooter stands beyond what the team sees there.
 
 local DIRECTIONS = { [0] = "E", "SE", "S", "SW", "W", "NW", "N", "NE" }
 local SECTOR = math.pi / 4
 local RAYS = 5 -- across a sector
 local STEP = 50 -- elmos
 local MAX_RANGE = 6000
+
+-- What the shot looks like, by the engine's type of the weapon
+local WEAPONS = {
+	AircraftBomb = "bomb",
+	BeamLaser = "laser",
+	Cannon = "plasma",
+	DGun = "disintegrator",
+	EmgCannon = "gun",
+	Flame = "flame",
+	LaserCannon = "laser",
+	LightningCannon = "lightning",
+	MissileLauncher = "missile",
+	Rifle = "gun",
+	StarburstLauncher = "vertical missile",
+	TorpedoLauncher = "torpedo",
+}
 
 local UnseenAttackers = {}
 
@@ -41,8 +57,9 @@ end
 ---@param unitID UnitID that was hit
 ---@param sector integer
 ---@param allyTeamID AllyteamID
----@return { direction: string, min_range: number }?
-function UnseenAttackers.Describe(unitID, sector, allyTeamID)
+---@param weaponDefID WeaponDefID? negative for damage that no weapon did
+---@return { direction: string, min_range: number, weapon: string? }?
+function UnseenAttackers.Describe(unitID, sector, allyTeamID, weaponDefID)
 	local x, _, z = Spring.GetUnitPosition(unitID)
 	if not x then
 		return nil
@@ -52,7 +69,8 @@ function UnseenAttackers.Describe(unitID, sector, allyTeamID)
 		local angle = (sector - 0.5 + ray / (RAYS - 1)) * SECTOR
 		nearest = math.min(nearest, getSightEdge(x, z, angle, allyTeamID))
 	end
-	return { direction = DIRECTIONS[sector], min_range = nearest }
+	local weaponDef = weaponDefID and WeaponDefs[weaponDefID]
+	return { direction = DIRECTIONS[sector], min_range = nearest, weapon = weaponDef and WEAPONS[weaponDef.type] }
 end
 
 return UnseenAttackers

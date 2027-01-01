@@ -236,6 +236,13 @@ describe("MCP Bridge gadget", function()
 						}
 					end,
 				},
+				["modules/mcp_bridge/strength.lua"] = {
+					GetArmy = function() end,
+					Assess = function(teamID, _, x, z)
+						assert.equal(teamID, readAs)
+						return { advantage = 1.5, enemies = { armstump = x == 10 and z == 20 and 1 or 0 } }
+					end,
+				},
 				["modules/mcp_bridge/commander_watch.lua"] = {
 					new = function(teamID)
 						return {
@@ -998,6 +1005,44 @@ describe("MCP Bridge gadget", function()
 			assert.equal(21, hitBy(21, BLUE).attackers[1].unit_id)
 			assert.is_nil(hitBy(11, RED).attackers)
 			assert.is_nil(hitBy(nil, nil).unknown_attacker)
+		end)
+
+		it("sums up a fight that the client steers, with the metal that both sides lost", function()
+			start(false)
+			env.UnitDefs[TANK].metalCost, env.UnitDefs[TURRET].metalCost = 200, 90
+			env.WeaponDefs[8] = { type = "Cannon", customParams = {} }
+			env.Spring.GetUnitIsBeingBuilt = function(unitID)
+				return unitID == 14, unitID == 14 and 0.5 or 1
+			end
+			units[14] = { team = RED, def = TURRET, seenBy = {} }
+			units[22] = { team = BLUE, def = TANK, seenBy = { [RED] = true } }
+			units[23] = { team = BLUE, def = TANK, seenBy = { [RED] = true } }
+			requests =
+				{ { clientID = 51, teamID = RED, id = 1, method = "set_updates", params = { micro_seconds = 60 } } }
+			gadget:Update()
+			gadget:UnitDamaged(12, TANK, RED, 5, false, 8, 1, 21, nil, BLUE)
+			gadget:GameFrame(frame + 30)
+			delivered = {}
+			gadget:UnitDamaged(12, TANK, RED, 5, false, 8, 1, 21, nil, BLUE)
+			gadget:UnitDestroyed(14, TURRET, RED, 21, TANK, BLUE, 8)
+			gadget:UnitDestroyed(22, TANK, BLUE, 12, TANK, RED, 8)
+			gadget:UnitDestroyed(23, TANK, BLUE, nil, nil, nil, DEATHS.Reclaimed)
+			gadget:GameFrame(frame + 6 * 30)
+			local events = {}
+			for _, delivery in ipairs(delivered) do
+				for _, event in ipairs(delivery.clientID == 51 and delivery.message.events or {}) do
+					events[event.event] = event
+				end
+			end
+			assert.is_nil(events.under_attack)
+			assert.is_nil(events.unit_destroyed)
+			assert.equal(1, events.enemy_destroyed.count)
+			local fight = events.fight
+			assert.same({ 45, 200 }, { fight.metal_lost, fight.metal_killed })
+			assert.same({ armllt = 1 }, fight.lost)
+			assert.same({ armstump = 1 }, fight.killed)
+			assert.same({ ["E plasma"] = 50 }, fight.unknown_attacker)
+			assert.same({ 1.5, { armstump = 1 } }, { fight.advantage, fight.enemies })
 		end)
 
 		it("lists an extractor that an enemy destroyed in the summary, also after loading a saved game", function()
